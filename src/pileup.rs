@@ -183,6 +183,16 @@ pub(crate) fn printpileup(species: &Species, args: &Args, locus: &[LocusInfos]) 
     locus
         .par_iter()
         .map(|loc| {
+            let (start, end) = (
+                loc.getpositionstart()
+                    .getzbasedpos()
+                    .try_into()
+                    .map_err(|e| io::Error::new(InvalidInput, e))?,
+                loc.getpositionend()
+                    .getzbasedpos()
+                    .try_into()
+                    .map_err(|e| io::Error::new(InvalidInput, e))?,
+            );
             let mut file = Filecrea::createfrompath(Path::join(
                 &args.outdir,
                 PathBuf::from(
@@ -203,11 +213,7 @@ pub(crate) fn printpileup(species: &Species, args: &Args, locus: &[LocusInfos]) 
                 args.index.as_ref(),
                 args.assembly.as_ref(),
                 args.assemblyindex.as_ref(),
-                bam::FetchDefinition::RegionString(
-                    loc.contig.as_bytes(),
-                    loc.getpositionstart().getzbasedpos(),
-                    loc.getpositionend().getzbasedpos(),
-                ),
+                bam::FetchDefinition::RegionString(loc.contig.as_bytes(), start, end),
                 RustPileupConfig::default(),
             )
             .map_err(|d| io::Error::new(InvalidInput, d))?;
