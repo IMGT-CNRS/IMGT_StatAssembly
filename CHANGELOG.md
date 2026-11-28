@@ -1,6 +1,7 @@
 ## v[2.2.0] - 2026-11-27
 
 - Add position to gene graph
+- Change position to u64 instead of i64
 
 ## v[2.1.7] - 2026-11-27
 

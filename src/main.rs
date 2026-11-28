@@ -99,7 +99,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const AUTHOR: &str = "IMGT®";
 const EMAIL: &str = "guilhem.zeitoun@cnrs.fr";
 const GLOBALMISMATCHFLOATING: usize = 10_000;
-const ALERTLOCUSSIZE: i64 = 10_000_000;
+const ALERTLOCUSSIZE: u64 = 10_000_000;
 const MIN_READLENGTH: u64 = 1_000;
 const MIN_PHREDSCORE: u64 = 30;
 const TIMEOUT_IN_MN: u64 = 60;
@@ -696,19 +696,21 @@ fn processcounting(
     mut message: bool,
     locus: &LocusInfos,
     record: &bam::Record,
-    sep: i64,
+    sep: u64,
 ) -> io::Result<bool> {
-    let start = &Position::newfromzposition(record.reference_start());
-    let end = &Position::newfromzposition(record.reference_end());
+    let (refstart, refend) = match (
+        u64::try_from(record.reference_start()),
+        u64::try_from(record.reference_end()),
+    ) {
+        (Ok(a), Ok(b)) => (a, b),
+        _ => return Err(io::Error::new(InvalidInput, "One position is negative")),
+    };
+    let start = &Position::newfromzposition(refstart);
+    let end = &Position::newfromzposition(refend);
     //Get range to put the reads inclusive pos
-    let newrange = Position::newfromzposition(max(
-        record.reference_start(),
-        locus.getpositionstart().getzbasedpos(),
-    ))
-        ..Position::newfromzposition(min(
-            locus.getpositionend().getobasedpos(),
-            record.reference_end(),
-        ));
+    let newrange =
+        Position::newfromzposition(max(refstart, locus.getpositionstart().getzbasedpos()))
+            ..Position::newfromzposition(min(locus.getpositionend().getobasedpos(), refend));
     let hitter = if let Some(d) = pos.get_mut(start) {
         Some(d)
     } else {
@@ -749,7 +751,7 @@ fn processcounting(
             }
             continue;
         }
-        let i = &i.getzbasedpos();
+        let i = &i.getzbasedpos().try_into().unwrap_or(i64::MAX);
         match record.mapq() {
             0 => targeting.map0 += 1,
             1..=59 => targeting.map1 += 1,
@@ -771,9 +773,9 @@ fn processcounting(
             0 => (),
             _ => targeting.globalmismatch += getglobalmismatch(args, record),
         }; */
-        if i % sep == 0 {
+        if (*i) % sep.try_into().unwrap_or(i64::MAX) == 0 {
             //Get quality of reads depending on genomic position
-            if let Some(d) = record.aligned_pairs().find(|p| p[1] == *i) {
+            if let Some(d) = record.aligned_pairs().find(|p| p[1] == (*i)) {
                 let index = d[0] as usize;
                 targeting.qual = Some(
                     targeting.qual.unwrap_or_default()
@@ -1013,14 +1015,14 @@ fn posread(args: &Args, loci: &LocusInfos) -> io::Result<BTreeMap<Position, Hash
     let mut nocount = true;
     let locusrange = loci.getpositionstart().getzbasedpos()..=loci.getpositionend().getzbasedpos();
     //Populate all B-Tree position, 0-based, invert if locus complement
-    let iterator: Vec<(usize, i64)> = if loci.getstrand().isrev() {
+    let iterator: Vec<(usize, u64)> = if loci.getstrand().isrev() {
         locusrange.rev().enumerate().collect()
     } else {
         locusrange.enumerate().collect()
     };
-    let iterator: Vec<(i64, i64)> = iterator
+    let iterator: Vec<(u64, u64)> = iterator
         .into_iter()
-        .filter_map(|(a, b)| match i64::try_from(a) {
+        .filter_map(|(a, b)| match u64::try_from(a) {
             Ok(d) => Some((d, b)),
             Err(_) => {
                 eprintln!("Position {a} is too big and is not currently supported");
@@ -1991,7 +1993,7 @@ fn generategeneinfos(
     while let Some(r) = reader.read(&mut record) {
         match r {
             Err(e) => {
-                eprintln!("Error with read skipped/ {e}");
+                eprintln!("Error with read skipped: {e}");
                 continue;
             }
             Ok(_) if !filterread(args, &record) => continue,
@@ -2000,7 +2002,20 @@ fn generategeneinfos(
         empty = false;
         reads += 1;
         record.cache_cigar();
-        if let Some(d) = hash.get_mut(&Position::newfromzposition(record.reference_start()))
+        let (refstart, refend) = match (
+            u64::try_from(record.reference_start()),
+            u64::try_from(record.reference_end()),
+        ) {
+            (Ok(a), Ok(b)) => (a, b),
+            _ => {
+                eprintln!(
+                    "Position for {} has negative position",
+                    String::from_utf8_lossy(record.qname())
+                );
+                continue;
+            }
+        };
+        if let Some(d) = hash.get_mut(&Position::newfromzposition(refstart))
             && (record
                 .cigar_cached()
                 .unwrap_or_else(|| unreachable!("Cached before"))
@@ -2013,7 +2028,7 @@ fn generategeneinfos(
                     > 0)
         {
             d.addsoftclip(1);
-        } else if let Some(d) = hash.get_mut(&Position::newfromzposition(record.reference_end()))
+        } else if let Some(d) = hash.get_mut(&Position::newfromzposition(refend))
             && (record
                 .cigar_cached()
                 .unwrap_or_else(|| unreachable!("Cached before"))
@@ -2030,11 +2045,17 @@ fn generategeneinfos(
         let range = record.reference_start()..record.reference_end();
         coverageperc += ranges::Ranges::from(range.clone()).into_iter().count();
         for (_, gread, cigar) in record.aligned_block_pairs_cigar() {
-            if gread.start.saturating_sub(1) > gene.getpositionend().getzbasedpos() {
+            if gread.start.saturating_sub(1)
+                > gene
+                    .getpositionend()
+                    .getzbasedpos()
+                    .try_into()
+                    .unwrap_or(i64::MAX)
+            {
                 break;
             }
             if matches!(cigar, Cigar::Ins(_)) {
-                let p = gread.start.saturating_sub(1); //Because end position is exclusive
+                let p = gread.start.saturating_sub(1).try_into().unwrap_or(u64::MIN); //Because end position is exclusive
                 match hash.get_mut(&Position::newfromzposition(p)) {
                     Some(d) => d.addinsertion(1),
                     None => {
@@ -2046,6 +2067,7 @@ fn generategeneinfos(
             }
             if matches!(cigar, Cigar::Match(_) | Cigar::Diff(_) | Cigar::Equal(_)) {
                 for p in gread.clone() {
+                    let p = p.try_into().unwrap_or(u64::MIN); //Because end position is exclusive
                     match hash.get_mut(&Position::newfromzposition(p)) {
                         Some(d) => d.addindel(1),
                         None => {
@@ -2060,7 +2082,8 @@ fn generategeneinfos(
         //Check 0-based gene is inside the inclusive range
         let validrange = |p: [i64; 2], genestart: &Position, geneend: &Position| {
             let range = p[0]..p[1];
-            range.contains(&genestart.getzbasedpos()) && range.contains(&geneend.getzbasedpos())
+            range.contains(&genestart.getzbasedpos().try_into().unwrap_or(i64::MAX))
+                && range.contains(&geneend.getzbasedpos().try_into().unwrap_or(i64::MAX))
         };
         if record
             .aligned_blocks()
@@ -2079,6 +2102,7 @@ fn generategeneinfos(
             && let Some(aligned) = iterblock(&record)
         {
             for p in aligned.iter().flat_map(|[a, b]| *a..*b) {
+                let p = p.try_into().unwrap_or(u64::MIN); //Because end position is exclusive
                 match hash.get_mut(&Position::newfromzposition(p)) {
                     Some(d) => d.addmatch(1),
                     None => {
@@ -2093,10 +2117,26 @@ fn generategeneinfos(
                 .any(|p| validrange(p, gene.getpositionstart(), gene.getpositionend()))
             {
                 let mut aligned = record.aligned_pairs();
-                let realstart =
-                    aligned.find(|p| p.last() == Some(&gene.getpositionstart().getobasedpos()));
-                let realend =
-                    aligned.find(|p| p.last() == Some(&gene.getpositionend().getobasedpos()));
+                let realstart = aligned.find(|p| {
+                    p.last()
+                        == Some(
+                            &gene
+                                .getpositionstart()
+                                .getobasedpos()
+                                .try_into()
+                                .unwrap_or(i64::MAX),
+                        )
+                });
+                let realend = aligned.find(|p| {
+                    p.last()
+                        == Some(
+                            &gene
+                                .getpositionend()
+                                .getobasedpos()
+                                .try_into()
+                                .unwrap_or(i64::MAX),
+                        )
+                });
                 if let (Some(Some(start)), Some(Some(end))) = (
                     realstart.map(|p| p.first().copied()),
                     realend.map(|p| p.first().copied()),
@@ -2133,10 +2173,17 @@ fn generategeneinfos(
             }
         }
         for p in range {
+            let p = p.try_into().unwrap_or(u64::MIN); //Because end position is exclusive
             match hash.get_mut(&Position::newfromzposition(p)) {
                 Some(d) => d.addtotal(1),
                 None => {
-                    if record.reference_start() > gene.getpositionend().getzbasedpos() {
+                    if record.reference_start()
+                        > gene
+                            .getpositionend()
+                            .getzbasedpos()
+                            .try_into()
+                            .unwrap_or(i64::MAX)
+                    {
                         break;
                     }
                 } //Outside coverage of gene
@@ -2292,8 +2339,8 @@ fn genelist(
 /// `break.txt` file, merging consecutive positions into ranges.
 fn printbreaks(
     species: &Species,
-    finalpos: i64,
-    breaks: &[(i64, i64)],
+    finalpos: u64,
+    breaks: &[(u64, u64)],
     loci: &LocusInfos,
     outputdir: &std::path::Path,
 ) -> std::io::Result<()> {
@@ -3126,9 +3173,8 @@ pub(crate) fn geneisokay(reads100m: usize, hash: &BTreeMap<Position, Posread>) -
 }
 /// Check if a position is in a telomere (compared to length of loci)
 pub(crate) fn telomereposition(p: &Position, lengthloci: &Position) -> bool {
-    lengthloci.getobasedpos().saturating_sub(p.getobasedpos())
-        < TELOMERESEP.try_into().unwrap_or(i64::MAX)
-        || p.getobasedpos() < TELOMERESEP.try_into().unwrap_or(i64::MAX)
+    lengthloci.getobasedpos().saturating_sub(p.getobasedpos()) < TELOMERESEP
+        || p.getobasedpos() < TELOMERESEP
 }
 ///Does locus is validated by IMGT criteria?
 #[must_use]
@@ -3219,14 +3265,7 @@ where
         && (telomereposition(loci.getpositionend(), &full))
     {
         (
-            Some(
-                TELOMERESEP.saturating_sub(
-                    loci.getpositionstart()
-                        .getobasedpos()
-                        .try_into()
-                        .unwrap_or_default(),
-                ),
-            ),
+            Some(TELOMERESEP.saturating_sub(loci.getpositionstart().getobasedpos())),
             Some(full),
             loci.getlength()
                 .saturating_sub(full.length(loci.getpositionend()))
@@ -3284,7 +3323,7 @@ where
                     if (p.position.getobasedpos() - loci.getpositionstart().getobasedpos())
                         .rem_euclid(std::cmp::max(tenlines, 1))
                         == 0
-                        || (loci.getpositionend().sub(p.position)).getzbasedpos().abs() <= 1
+                        || (loci.getpositionend().sub(p.position)).getzbasedpos() <= 1
                     {
                         Some((
                             p.position.getobasedpos(),
@@ -3309,7 +3348,7 @@ where
                     if (p.position.getobasedpos() - loci.getpositionstart().getobasedpos())
                         .rem_euclid(std::cmp::max(tenlines, 1))
                         == 0
-                        || (loci.getpositionend().sub(p.position)).getzbasedpos().abs() <= 1
+                        || (loci.getpositionend().sub(p.position)).getzbasedpos() <= 1
                     {
                         Some((
                             p.position.getobasedpos(),
@@ -3424,7 +3463,7 @@ where
         .build_cartesian_2d(
             (loci.getpositionstart().getobasedpos()..loci.getpositionend().getobasedpos())
                 .into_segmented(),
-            0..100i64,
+            0..100u64,
         )
         .map_err(|e| Box::new(io::Error::new(io::ErrorKind::InvalidInput, e.to_string())))?;
     let text_style = fontstyle.into_text_style(&root);
@@ -3437,7 +3476,7 @@ where
         .disable_y_mesh()
         .x_max_light_lines(10)
         .draw();
-    let breaks: Vec<(i64, i64)> = pos
+    let breaks: Vec<(u64, u64)> = pos
         .iter()
         .filter_map(|elem| {
             if elem.overlaps <= usize::try_from(args.breaks).unwrap_or_default() {
@@ -3471,7 +3510,7 @@ where
                 pos.iter().filter_map(|elem| {
                     if telomereposition(
                         &elem.position,
-                        &end.unwrap_or(Position::newfromoposition(i64::MAX)),
+                        &end.unwrap_or(Position::newfromoposition(u64::MAX)),
                     ) {
                         Some((SegmentValue::CenterOf(elem.position.getobasedpos()), 100))
                     } else {
@@ -3494,7 +3533,10 @@ where
                 .margin(3)
                 .data(pos.iter().filter_map(|p| {
                     if p.osoftclips.is_normal() {
-                        Some((p.position.getobasedpos(), (p.osoftclips * 100f32) as i64))
+                        Some((
+                            p.position.getobasedpos(),
+                            u64::from_str(&format!("{}", (p.osoftclips * 100f32).round())).ok()?,
+                        ))
                     } else {
                         None
                     }
@@ -3511,7 +3553,10 @@ where
                 .margin(3)
                 .data(pos.iter().filter_map(|p| {
                     if p.psoftclips.is_normal() {
-                        Some((p.position.getobasedpos(), (p.psoftclips * 100f32) as i64))
+                        Some((
+                            p.position.getobasedpos(),
+                            u64::from_str(&format!("{}", (p.osoftclips * 100f32).round())).ok()?,
+                        ))
                     } else {
                         None
                     }
