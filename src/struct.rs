@@ -878,8 +878,8 @@ impl FromStr for Name {
                 split.next().map(|a| {
                     regexp.captures(a).map(|c| {
                         (
-                            c.get(1).map(|a| a.as_str().parse::<u64>()),
-                            c.get(2).map(|a| a.as_str().parse::<u64>()),
+                            c.get(1).map(|a| a.as_str().parse::<i64>()),
+                            c.get(2).map(|a| a.as_str().parse::<i64>()),
                         )
                     })
                 }),
@@ -901,8 +901,8 @@ impl FromStr for Name {
                     regexp.captures(a).map(|c| {
                         (
                             c.get(1).map(|a| a.as_str()),
-                            c.get(2).map(|a| a.as_str().parse::<u64>()),
-                            c.get(3).map(|a| a.as_str().parse::<u64>()),
+                            c.get(2).map(|a| a.as_str().parse::<i64>()),
+                            c.get(3).map(|a| a.as_str().parse::<i64>()),
                         )
                     })
                 }),
@@ -1255,25 +1255,13 @@ impl Alerting for Alertpos {
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord, Hash)]
 pub(crate) struct Position {
-    position: u64,
+    position: i64,
 }
 impl Add for Position {
     type Output = Position;
     /// Adds another value to this one.
     fn add(self, rhs: Self) -> Self::Output {
         Position::new(self.position.add(rhs.position))
-    }
-}
-pub(crate) struct PositionRange(pub Position, pub Position);
-impl PositionRange {
-    #[allow(unused)]
-    fn new(one: Position, two: Position) -> Self {
-        Self(one, two)
-    }
-}
-impl From<PositionRange> for RangeInclusive<u64> {
-    fn from(range: PositionRange) -> Self {
-        range.0.getobasedpos()..=range.1.getobasedpos()
     }
 }
 impl SaturatingAdd for Position {
@@ -1310,7 +1298,7 @@ impl Serialize for Position {
     where
         S: serde::Serializer,
     {
-        serializer.serialize_u64(self.getobasedpos())
+        serializer.serialize_i64(self.getobasedpos())
     }
 }
 impl FromStr for Position {
@@ -1329,11 +1317,11 @@ impl<'de> Deserialize<'de> for Position {
     {
         let s: &str = de::Deserialize::deserialize(deserializer)?;
 
-        match s.parse::<u64>() {
+        match s.parse::<i64>() {
             Ok(pos) => Ok(Position::newfromoposition(pos)),
             Err(_) => Err(de::Error::invalid_type(
                 de::Unexpected::Str(s),
-                &"expected u64",
+                &"expected i64",
             )),
         }
     }
@@ -1346,11 +1334,11 @@ impl Default for Position {
 }
 impl Position {
     /// Creates a new instance from 0-based position. Prefer using [Self::newfromzposition] or [Self::newfromoposition].
-    fn new(position: u64) -> Self {
+    fn new(position: i64) -> Self {
         Position { position }
     }
     /// Returns the inclusive length between this position and another.
-    pub(crate) fn length(&self, other: &Self) -> u64 {
+    pub(crate) fn length(&self, other: &Self) -> i64 {
         let min = std::cmp::min(self, other);
         let max = std::cmp::max(self, other);
         max.checked_sub(min)
@@ -1359,19 +1347,19 @@ impl Position {
             .getzbasedpos() //Calculate the length (+1 already added)
     }
     /// Returns the 0-based position.
-    pub(crate) fn getzbasedpos(&self) -> u64 {
+    pub(crate) fn getzbasedpos(&self) -> i64 {
         self.position
     }
     /// Returns the 1-based position.
-    pub(crate) fn getobasedpos(&self) -> u64 {
+    pub(crate) fn getobasedpos(&self) -> i64 {
         self.position.saturating_add(1)
     }
     /// Creates a position from a 0-based coordinate.
-    pub(crate) fn newfromzposition(position: u64) -> Self {
+    pub(crate) fn newfromzposition(position: i64) -> Self {
         Self::new(position)
     }
     /// Creates a position from a 1-based coordinate. If position == 0, set to 0.
-    pub(crate) fn newfromoposition(position: u64) -> Self {
+    pub(crate) fn newfromoposition(position: i64) -> Self {
         Self::new(position.saturating_sub(1))
     }
 }
@@ -2204,10 +2192,18 @@ impl GeneInfos {
         &self,
         fasta: &mut fasta::IndexedReader<File>,
     ) -> io::Result<String> {
-        let (startpos, endpos) = (
-            self.getstart().getzbasedpos(),
-            self.getend().getobasedpos(), //Because stop is exclusive
-        );
+        let (startpos, endpos) = match (
+            self.getstart().getzbasedpos().try_into(),
+            self.getend().getobasedpos().try_into(), //Because stop is exclusive
+        ) {
+            (Ok(a), Ok(b)) => (a, b),
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Invalid start and end position",
+                ));
+            }
+        };
         fasta.fetch(self.getchromosome(), startpos, endpos)?;
         let length = self.getlength();
         let mut cap = Vec::with_capacity(length.try_into().unwrap_or(0));
@@ -2242,7 +2238,7 @@ impl GeneInfos {
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     }
     /// Returns the length of the region.
-    pub(crate) fn getlength(&self) -> u64 {
+    pub(crate) fn getlength(&self) -> i64 {
         self.end.length(&self.start)
     }
 }
@@ -2353,7 +2349,7 @@ impl LocusInfos {
             .sequences()
             .into_iter()
             .find(|p| &p.name == self.getcontig())
-            .map(|b| Position::newfromoposition(b.len))
+            .map(|b| Position::newfromoposition(b.len.try_into().unwrap_or(i64::MAX)))
     }
     /// Returns the getstatus.
     pub(crate) fn getstatus(&self) -> &OkStatus {
@@ -2370,7 +2366,7 @@ impl LocusInfos {
             mean,
             &self
                 .getfulllength(args)
-                .unwrap_or_else(|| Position::new(u64::MAX)),
+                .unwrap_or_else(|| Position::new(i64::MAX)),
             &pos.values().collect_vec(),
         )
     }
@@ -2505,7 +2501,7 @@ impl LocusInfos {
         fake.extractsequence(fasta)
     }
     /// Returns the length of the region.
-    pub(crate) fn getlength(&self) -> u64 {
+    pub(crate) fn getlength(&self) -> i64 {
         self.end.length(&self.start)
     }
 }
@@ -2712,9 +2708,9 @@ impl Genehit {
                 //todo!("When it is full hit, depends on position and score");
                 p.getsubject() == genesubject.to_string()
                     || (gene.getchromosome() == p.getsubject()
-                        && u64::try_from(p.sstart)
+                        && i64::try_from(p.sstart)
                             .is_ok_and(|val| val == gene.getstart().getobasedpos())
-                        && u64::try_from(p.send)
+                        && i64::try_from(p.send)
                             .is_ok_and(|val| val == gene.getend().getobasedpos()))
             }); //Full gene match or assembly match
             let new = Self::new(gene.clone(), find.cloned());
@@ -2802,7 +2798,6 @@ impl Positionstrand for GeneInfosFinish {
             return Err(MyError("Invalid position".to_string()));
         }
         self.end = end;
-        self.length = self.end.length(&self.start);
         Ok(())
     }
     /// Sets the position start.
@@ -2921,7 +2916,7 @@ impl GeneInfosFinish {
             gene: gene.gene.clone(),
             chromosome: gene.chromosome.clone(),
             strand: gene.strand.clone(),
-            length: gene.getlength(),
+            length: gene.getlength().try_into().unwrap_or_default(),
             start: gene.start,
             end: gene.end,
             reads,
@@ -3175,7 +3170,7 @@ where
     S: serde::Serializer,
 {
     match num {
-        Some(d) => s.serialize_u64((*d).try_into().unwrap_or_default()),
+        Some(d) => s.serialize_i64((*d).try_into().unwrap_or_default()),
         _ => s.serialize_str("NC"),
     }
 }

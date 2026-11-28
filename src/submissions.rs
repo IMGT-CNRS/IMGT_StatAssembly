@@ -200,8 +200,8 @@ pub(crate) fn getpositionfromblast(text: &str) -> Option<(Position, Position, St
         let p = p.replace("/", "..");
         let mut split = p.splitn(3, "..");
         match (
-            split.next().map(|p| p.parse::<u64>()),
-            split.next().map(|p| p.parse::<u64>()),
+            split.next().map(|p| p.parse::<i64>()),
+            split.next().map(|p| p.parse::<i64>()),
             split.next().map(|a| a.trim()),
         ) {
             (Some(Ok(a)), Some(Ok(b)), c) => {
