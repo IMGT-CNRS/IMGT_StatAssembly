@@ -340,10 +340,9 @@ pub(crate) fn locusallposition(
                     .find(|c| &c.name == elem.getcontig())
                     .map(|b| b.len);
                 if let Some(max) = max
-                    && let Ok(maxi) = max.try_into()
-                    && elem.getpositionend().getzbasedpos() > maxi
+                    && elem.getpositionend().getzbasedpos() > max
                 {
-                    elem.setpositionend(Position::newfromoposition(maxi)) //Length is 1-based
+                    elem.setpositionend(Position::newfromoposition(max)) //Length is 1-based
                         .map_err(|e| io::Error::new(InvalidInput, e))?;
                 }
             }

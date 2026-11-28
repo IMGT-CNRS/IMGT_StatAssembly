@@ -519,7 +519,7 @@ mod tests {
                     let mut elems = first.into_iter();
                     let (contig, pos, _, num) = (
                         elems.next().unwrap(),
-                        elems.next().unwrap().parse::<i64>().unwrap(),
+                        elems.next().unwrap().parse::<u64>().unwrap(),
                         elems.next().unwrap(),
                         elems.next().unwrap().parse::<usize>().unwrap(),
                     );
@@ -816,8 +816,8 @@ TRG,Primary,NC_060931.1,38524763,38315134"
                 reader
                     .fetch(FetchDefinition::RegionString(
                         p.getcontig().to_string().as_bytes(),
-                        first.position.getzbasedpos(),
-                        first.position.getobasedpos(),
+                        first.position.getzbasedpos().try_into().unwrap(),
+                        first.position.getobasedpos().try_into().unwrap(),
                     ))
                     .unwrap();
                 let (mut map60, mut map1, mut map0, mut total, mut sup, mut secondary) =
@@ -976,17 +976,15 @@ TRG,Primary,NC_060931.1,38524763,38315134"
                         None,
                         FetchDefinition::RegionString(
                             gene.chromosome.as_bytes(),
-                            gene.getpositionstart().getobasedpos(),
-                            gene.getpositionend().getzbasedpos(),
+                            gene.getpositionstart().getobasedpos().try_into().unwrap(),
+                            gene.getpositionend().getzbasedpos().try_into().unwrap(),
                         ),
                         RustPileupConfig::default(),
                     )
                     .unwrap();
                     for hit in pileup {
                         let line = hashmap
-                            .get(&crate::Position::newfromoposition(
-                                hit.getpos().try_into().unwrap(),
-                            ))
+                            .get(&crate::Position::newfromoposition(hit.getpos()))
                             .unwrap();
                         if hit.rbases.first().unwrap().contains("*")
                             || hit.rbases.first().unwrap().contains("#")
