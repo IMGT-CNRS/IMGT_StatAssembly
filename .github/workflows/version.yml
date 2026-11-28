@@ -32,7 +32,7 @@ jobs:
           cargo-path: 'Cargo.toml'
           tag-prefix: 'v'
           commit-message: 'Release {version}'
-          push: true
+          push: false
           dry-run: true
 
   pushtag:
