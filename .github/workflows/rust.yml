@@ -12,6 +12,10 @@ on:
   push:
     tags:
       - v[0-9]+.*
+  workflow_run:
+    workflows: ["Version push"]
+    types:
+      - completed
 
 permissions:
   contents: write
@@ -23,8 +27,41 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.release.outputs.tag }}
+
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+
     steps:
+      - name: Download tag artifact
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@v4
+        with:
+          name: release-tag
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Get release tag
+        id: release
+        env:
+          VERSION: ${{ inputs.version }}
+          EVENT: ${{ github.event_name }}
+          PUSH_TAG: ${{ github.ref_name }}
+        run: |
+          if [[ "$EVENT" == "workflow_run" ]]; then
+            TAG=$(cat tagname.txt)
+          elif [[ "$EVENT" == "workflow_dispatch" ]]; then
+            TAG="$VERSION"
+          else
+            TAG="$PUSH_TAG"
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Release tag: $TAG"
+
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ steps.release.outputs.tag }}
+          fetch-depth: 0
+
       - uses: taiki-e/create-gh-release-action@v1
         with:
           token: ${{ secrets.TOKEN }}
