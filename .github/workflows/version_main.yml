@@ -54,3 +54,13 @@ jobs:
             echo "Tag could not be created. Does it exist already?"
             exit 1
           fi
+      - name: Save tag name
+        env:
+          TAG_NAME: ${{ steps.tag.outputs.tag-name }}
+        run: echo "$TAG_NAME" > tagname.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-tag
+          path: tagname.txt
+          retention-days: 1
