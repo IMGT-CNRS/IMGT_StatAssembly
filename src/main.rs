@@ -26,9 +26,11 @@
 //! ## AI
 //!
 //! AI (Mistral AI) was used for documentation and validated by author.
+
 #![warn(clippy::unwrap_used)]
 #![warn(clippy::expect_used)]
 #![warn(clippy::iter_over_hash_type)]
+#![deny(clippy::infinite_loop)]
 use crate::identification::locusallposition;
 #[cfg(feature = "pdf")]
 use crate::pdf::generatepdf;

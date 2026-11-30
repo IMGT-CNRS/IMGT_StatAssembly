@@ -12,14 +12,14 @@ categories = ["science::bioinformatics::sequence-analysis"]
 [dependencies]
 bio-types = "1.0.4"
 bzip2-sys = { version = "0.1.13", features = ["static"] }
-clap = { version = "4.6.9", features = ["derive", "cargo"] }
+clap = { version = "4.6.10", features = ["derive", "cargo"] }
 csv = "1.4.0"
 itertools = "0.15.0"
 #noodles-core = "0.15.0"
 #noodles-fasta = "0.46.0"
 num-format = "0.4.4"
 openssl-sys = { version = "0.9.118", features = ["vendored"] }
-ordered-float = "5.4.0"
+ordered-float = "5.4"
 plotters = { version = "0.3.7", features = ["all_series","bitmap_backend"] }
 ranges = "0.4.0"
 extended-htslib = { version = "*", features = ["bzip2","curl","lzma","static"] }
@@ -32,7 +32,7 @@ flate2 = "1.1.11"
 reqwest = { version = "0.13.5", features = ["blocking", "multipart", "query", "json","http3"] }
 tempfile = "3.27.0"
 tar = "0.4.46"
-webbrowser = "1.2.7"
+webbrowser = "1.2.8"
 strum = { version = "0.28.0", features = ["strum_macros"] }
 strum_macros = "0.28.0"
 serde_with = "3.25.0"
@@ -46,6 +46,7 @@ semver = "1.0.28"
 num-traits = "0.2.19"
 [lints.rust]
 unsafe_code = "deny"
+missing_docs = "warn"
 [profile.release]
 opt-level = 3       # Max optimization
 lto = true          # Link-Time Optimization
@@ -55,7 +56,7 @@ strip = true        # Automatically strip symbols (Rust 1.59+)
 [package.metadata.appimage]
 assets = ["images"]
 icon = "images/logo_software.png"
-desktop_entry = "other/myapp.desktop"
+desktop_entry = "binaries/IMGT_StatAssembly.desktop"
 auto_link = true
 auto_link_exclude_list = [
     "libc.so*",
