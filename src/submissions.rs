@@ -858,11 +858,12 @@ where
             "6 qseqid sseqid qstart qend sstart send qlen length pident gaps sseq",
         ])
         .spawn()?;
-    println!("Launching {} against {}", reference, subject);
-    println!(
+    let bar = getprogressbarspinundefined()?;
+    bar.set_message(format!(
         "External BLAST has been launched with id {}. Please wait.",
         command.id()
-    );
+    ));
+    bar.enable_steady_tick(Duration::from_millis(800));
     let threadoutput = thread::spawn(move || {
         let mut time = 0;
         while time < TIMEOUT_IN_MN.saturating_mul(60) {
@@ -880,18 +881,21 @@ where
     {
         match threadoutput {
             Err(e) => {
+                bar.abandon();
                 return Err(io::Error::new(
                     ErrorKind::BrokenPipe,
                     format!("BLAST has failed. Error is {}", e),
                 ));
             }
             Ok(None) => {
+                bar.abandon();
                 return Err(io::Error::new(
                     ErrorKind::ConnectionAborted,
                     "BLAST has timeout. Please retry later.".to_string(),
                 ));
             }
             Ok(Some(b)) if !b.status.success() => {
+                bar.abandon();
                 return Err(io::Error::new(
                     ErrorKind::BrokenPipe,
                     format!(
@@ -902,7 +906,7 @@ where
                 ));
             }
             Ok(Some(_)) => {
-                println!("BLAST has been done. Parsing.");
+                bar.finish_with_message("BLAST has been done. Parsing.");
                 let file = output.getfile()?;
                 let reader = BufReader::new(file);
                 let mut csv = csv::ReaderBuilder::new()
@@ -1647,6 +1651,24 @@ pub(crate) fn getprogressbarspin() -> io::Result<ProgressBar> {
     pb.set_style(
         indicatif::ProgressStyle::default_spinner()
             .template("{spinner:.green} [{elapsed_precise}] {pos}")
+            .map_err(|b| {
+                io::Error::new(
+                    ErrorKind::InvalidData,
+                    format!("issue with progress bar: {b}"),
+                )
+            })?,
+        //.progress_chars("#>-"),
+    );
+    Ok(pb)
+}
+/// Returns a spinner progress bar for indeterminate work but no value.
+pub(crate) fn getprogressbarspinundefined() -> io::Result<ProgressBar> {
+    let pb = ProgressBar::new_spinner();
+    pb.enable_steady_tick(Duration::from_millis(400));
+    pb.set_style(
+        indicatif::ProgressStyle::default_spinner()
+            .tick_strings(&[".", "..", "...", " ..", "  .", "   ", "F"])
+            .template("{spinner:4.green} [{elapsed_precise}] {msg}")
             .map_err(|b| {
                 io::Error::new(
                     ErrorKind::InvalidData,

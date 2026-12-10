@@ -20,6 +20,7 @@
 //! status enums, file wrapper (`Filecrea`) and the traits shared across modules.
 //!
 
+use crate::bed::{BedError, BedErrorKind, BedResult};
 use crate::submissions::{
     REQUESTCLIENT, getchromosomefromblast, getpositionfromblast, getspeciesfromncbi,
 };
@@ -41,6 +42,7 @@ use serde::{Deserialize, Serialize, de};
 use serde_with::serde_as;
 use std::cmp::Ordering::{self, Equal};
 use std::collections::BTreeMap;
+use std::io::BufReader;
 use std::io::ErrorKind::{self, InvalidInput};
 use std::num::NonZero;
 use std::ops::{Add, Not, RangeInclusive, Sub};
@@ -356,14 +358,16 @@ impl Filecrea {
         self.delete = true;
     }
     #[allow(unused)]
-    /// Does not work for temp files
+    /// Does not work for temp files (panicking)
     pub(crate) fn keep(&mut self) {
+        if self.istemp() {
+            unimplemented!("Temp files cannot be kept.");
+        }
         self.delete = false;
     }
     #[allow(unused)]
     /// Converts a temporary file into a permanent file at the same path.
     pub(crate) fn transformtempintofile(mut self) -> Option<Self> {
-        // Replace file by something else so it can dropped
         let file = std::mem::replace(&mut self.file, Filechoice::Temp(NamedTempFile::new().ok()?));
         if let Filechoice::Temp(e) = file {
             Some(Self::createfrompath(e.keep().ok()?.1))
@@ -1518,6 +1522,26 @@ pub(crate) struct Blast {
     #[serde(skip_deserializing)]
     pub(crate) status: Status,
 }
+impl PartialOrd for Blast {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Blast {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let a: &dyn Blastcalc = self;
+        let b: &dyn Blastcalc = other;
+        a.cmp(b)
+    }
+}
+impl PartialEq for Blast {
+    fn eq(&self, other: &Self) -> bool {
+        let a: &dyn Blastcalc = self;
+        let b: &dyn Blastcalc = other;
+        a.eq(b)
+    }
+}
+impl Eq for Blast {}
 /// Blast results after being treated
 #[repr(C)]
 #[derive(Clone, Debug, Serialize)]
@@ -1532,33 +1556,52 @@ pub(crate) struct Blastmatch {
     pub(crate) identity: f32,
 }
 impl PartialOrd for Blastmatch {
-    /// Returns the partial ordering of this value with another, if any.
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 impl Ord for Blastmatch {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let a: &dyn Blastcalc = self;
+        let b: &dyn Blastcalc = other;
+        a.cmp(b)
+    }
+}
+impl PartialEq for Blastmatch {
+    fn eq(&self, other: &Self) -> bool {
+        let a: &dyn Blastcalc = self;
+        let b: &dyn Blastcalc = other;
+        a.eq(b)
+    }
+}
+impl Eq for Blastmatch {}
+impl PartialOrd for dyn Blastcalc {
+    /// Returns the partial ordering of this value with another, if any.
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for dyn Blastcalc {
     /// Compares this value with another for total ordering.
     fn cmp(&self, other: &Self) -> Ordering {
         if self.eq(other) {
             return Equal;
         }
-        match self.sseqid.cmp(&other.sseqid) {
-            std::cmp::Ordering::Equal => match self.sstart.cmp(&other.sstart) {
-                std::cmp::Ordering::Equal => self.send.cmp(&other.send).reverse(),
-                ord => ord,
-            },
-            ord => ord,
-        }
+        self.getsubject()
+            .cmp(other.getsubject())
+            .then(self.getpos().0.cmp(&other.getpos().0))
+            .then(self.getpos().1.cmp(&other.getpos().1).reverse())
     }
 }
-impl PartialEq for Blastmatch {
+impl PartialEq for dyn Blastcalc {
     /// Tests whether this value equals another.
     fn eq(&self, other: &Self) -> bool {
-        self.qseqid == other.qseqid && self.sstart == other.sstart && self.send == other.send
+        self.getsubject() == other.getsubject()
+            && self.getpos() == other.getpos()
+            && self.getquery() == other.getquery()
     }
 }
-impl Eq for Blastmatch {}
+impl Eq for dyn Blastcalc {}
 impl Blastmatch {
     #[allow(clippy::too_many_arguments)]
     /// Creates a new instance.
@@ -1632,13 +1675,6 @@ impl Display for Blastmatch {
         ))
     }
 }
-impl PartialEq for Blast {
-    /// Tests whether this value equals another.
-    fn eq(&self, other: &Self) -> bool {
-        self.qseqid == other.qseqid && self.sstart == other.sstart && self.send == other.send
-    }
-}
-impl Eq for Blast {}
 pub trait Blastcalc {
     #[allow(dead_code)]
     /// Returns the getseq.
@@ -1663,6 +1699,19 @@ pub trait Blastcalc {
     fn getstrand(&self) -> &Strand;
     /// Returns the getquery.
     fn getquery(&self) -> &Name;
+    /// Is a C region? (works only with GENE-DB release not the motifs)
+    fn isacgene(&self) -> bool {
+        match (self.getquery().label.as_ref(), self.getallelename()) {
+            (Some(label), _)
+                if !label.to_lowercase().ends_with("-region")
+                    || label.eq_ignore_ascii_case("c-region") =>
+            {
+                true
+            }
+            (Some(_), _) => false,
+            (None, name) => name.chars().nth(3) == Some('C'),
+        }
+    }
     /// Returns the allele name of the query.
     fn getallelename(&self) -> &str {
         self.getquery().getallelefromblast()
@@ -2580,6 +2629,28 @@ impl Strand {
     pub(crate) fn isfwd(&self) -> bool {
         self == &Strand::Plus
     }
+    #[allow(unused)]
+    /// BED parsing
+    pub(crate) fn bedparsing<T: AsRef<str>>(string: T) -> BedResult<Strand> {
+        match string.as_ref().trim().to_lowercase().as_str() {
+            "." => Ok(Strand::Unknown),
+            "+" => Ok(Strand::Plus),
+            "-" => Ok(Strand::Minus),
+            _ => Err(BedError {
+                kind: BedErrorKind::Parse {
+                    line: None,
+                    message: format!("Invalid strand, got {}", string.as_ref().trim()),
+                },
+            }),
+        }
+    }
+    pub(crate) fn tobedstring(&self) -> String {
+        match self {
+            Strand::Plus => "+".to_string(),
+            Strand::Minus => "-".to_string(),
+            Strand::Unknown => ".".to_string(),
+        }
+    }
 }
 impl Not for Strand {
     type Output = Self;
@@ -2746,6 +2817,32 @@ impl Genehit {
     pub(crate) fn isnewalleleandvalid(&self) -> bool {
         self.isnewallele()
             .is_some_and(|f| f && self.getstatus().getstatus().isvalid())
+    }
+}
+impl GenesList for Genehit {
+    fn alterstatus(&mut self, status: OkStatus) {
+        self.geneinfo.alterstatus(status);
+    }
+    fn getchromosome(&self) -> &str {
+        self.geneinfo.getchromosome()
+    }
+    fn getend(&self) -> &Position {
+        self.geneinfo.getend()
+    }
+    fn getgene(&self) -> &Genename {
+        self.geneinfo.getgene()
+    }
+    fn getstart(&self) -> &Position {
+        &self.geneinfo.start
+    }
+    fn getstatus(&self) -> &OkStatus {
+        self.geneinfo.getstatus()
+    }
+    fn setchromosome(&mut self, chromosome: String) {
+        self.geneinfo.setchromosome(chromosome);
+    }
+    fn setgene(&mut self, gene: Genename) {
+        self.geneinfo.setgene(gene);
     }
 }
 impl From<GeneInfosFinish> for Genehit {

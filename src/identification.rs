@@ -65,7 +65,7 @@ where
 {
     thread::scope(|s| {
         let subjectbis = subject.as_ref().to_path_buf();
-        let _ = File::open(subject.as_ref())?; //Check subject can be opened
+        let _ = File::open(subject.as_ref())?; //Check subject can be opened and drop it directly
         let blast = s.spawn(move || {
             let b = match blastcommand(referencepath, subjectbis.into(), Blastlevel::Normal) {
                 Ok(b) => b,
@@ -285,6 +285,7 @@ pub(crate) fn locusallposition(
         });
     }
     //Filter by locus
+    blast.sort_unstable();
     retainbestmatch(&mut blast);
     blast.shrink_to_fit();
     blast.iter_mut().for_each(|p| {
@@ -305,15 +306,15 @@ pub(crate) fn locusallposition(
     });
     let mut statusvec: BTreeMap<(String, usize, usize), Blast> = BTreeMap::new();
     for elem in blast.into_iter() {
-        if let Some((k, b)) = statusvec.iter().find(|((s, r1, r2), b)| {
+        if let Some((_, b)) = statusvec.iter_mut().find(|((s, r1, r2), b)| {
             b != &&elem
-                && s.as_str() == elem.sseqid.as_str()
-                && checkoverlap(&(*r1..=*r2), &(elem.sstart..=elem.send))
+                && s.as_str().eq_ignore_ascii_case(elem.sseqid.as_str())
+                && checkoverlap(&(*r1..=*r2), &elem.getposrange())
         }) {
-            let scoreactual = b.length / b.qlen * b.pident.powi(2) as usize;
-            let newscore = elem.length / elem.qlen * elem.pident.powi(2) as usize;
+            let scoreactual = b.length * b.pident.powi(2) as usize / b.qlen;
+            let newscore = elem.length * elem.pident.powi(2) as usize / elem.qlen;
             if newscore > scoreactual {
-                statusvec.insert(k.clone(), elem); //Erase all value
+                *b = elem; //Erase all value
             }
         } else {
             statusvec.insert((elem.sseqid.clone(), elem.sstart, elem.send), elem);
@@ -352,9 +353,13 @@ pub(crate) fn locusallposition(
     };
     range.map(|f| (f, data, releaseversion))
 }
-/// Keeps only BLAST hits covering more than 80% of the query with at least 75% identity.
+/// Keeps only BLAST hits covering a good amount.
 pub(crate) fn retainbestmatch(blast: &mut Vec<Blast>) {
-    blast.retain(|f| f.length * 100 / f.qlen > 80 && f.pident >= 75.0);
+    blast.retain(|f| match f.length {
+        0..=30 => f.length * 100 / f.qlen > 85 && f.pident >= 80.0,
+        31..=100 => f.length * 100 / f.qlen > 75 && f.pident >= 75.0,
+        _ => f.length * 100 / f.qlen > 70 && f.pident >= 70.0,
+    });
 }
 /// Downloads the IMGT bornes FASTA (gzipped) into the temp dir, using a 7-day cache unless bypassed.
 pub(crate) fn downloadbornes(args: &Args) -> Option<Filecrea> {
@@ -609,8 +614,12 @@ pub(crate) fn find_global_best_range(
         };
         let hasbornes = bornesscript(bornes.clone(), loc, &mut bornestoprint);
         let split = blast.iter().into_group_map_by(|f| &f.complement);
-        let complement = split.get(&Strand::Minus).map_or(0, |s| s.len())
-            > split.get(&Strand::Plus).map_or(0, |s| s.len());
+        let complement = split
+            .get(&Strand::Minus)
+            .map_or(0, |s| s.iter().filter(|a| a.isacgene()).count())
+            > split
+                .get(&Strand::Plus)
+                .map_or(0, |s| s.iter().filter(|a| a.isacgene()).count());
         (subject, complement, min, max, hasbornes)
     };
     for ((loci, subject, _), (blast, bornes)) in real {

@@ -31,6 +31,7 @@
 #![warn(clippy::expect_used)]
 #![warn(clippy::iter_over_hash_type)]
 #![deny(clippy::infinite_loop)]
+use crate::bed::{generatebed, writebedtofile};
 use crate::identification::locusallposition;
 #[cfg(feature = "pdf")]
 use crate::pdf::generatepdf;
@@ -88,6 +89,7 @@ use std::{
     io::Write,
     path::PathBuf,
 };
+mod bed;
 mod identification;
 #[cfg(feature = "pdf")]
 mod pdf;
@@ -1155,6 +1157,7 @@ fn findanalyse(
     args: &mut Args,
     locus: &[LocusInfos],
     speciesblast: &Species,
+    _release: Option<String>,
 ) {
     if !blastpresent {
         eprintln!("To find the locus, BLAST must be present");
@@ -1172,13 +1175,22 @@ fn findanalyse(
         let v = match generategenelist(blastcheck, speciesblast, locus, args) {
             Ok((Some(a), _)) => {
                 let mut genelist = getgeneinfos(&a);
-                printgenelist(&mut genelist, args, false).map(|_| ())
+                printgenelist(&mut genelist, args, false)
+                    .and_then(|_| {
+                        generatebed(&genelist).map_err(|e| io::Error::new(InvalidInput, e))
+                    })
+                    .and_then(|e| {
+                        let file = args.outdir.join("alleles.bed"); //Creating the BED file
+                        let mut writer = File::create(file)?;
+                        writebedtofile(&e, &mut writer)
+                    })
+                    .map(|_| ())
             }
             Ok((None, _)) => Ok(()),
             Err(a) => Err(a),
         };
         if let Err(e) = v {
-            eprintln!("Error setting gene list result: {e}");
+            eprintln!("Error setting gene list result or bed file: {e}");
             return;
         }
     }
@@ -1321,7 +1333,14 @@ fn main() -> ExitCode {
     }
     locus.sort_unstable();
     if args.command == Command::Find {
-        findanalyse(blastpresent, &blastcheck, &mut args, &locus, &speciesblast);
+        findanalyse(
+            blastpresent,
+            &blastcheck,
+            &mut args,
+            &locus,
+            &speciesblast,
+            releaseversion,
+        );
         endmessage(&firstinstant, &args);
         return ExitCode::SUCCESS;
     }
@@ -1642,6 +1661,22 @@ fn main() -> ExitCode {
     {
         eprintln!("{e}");
     }
+    if !locushashresult.is_empty() {
+        let val: Vec<GeneInfosFinish> = locushashresult
+            .values()
+            .flat_map(|b| b.iter().map(|a| a.geneinfo.clone()))
+            .collect_vec();
+        if let Err(e) = generatebed(&val)
+            .map_err(|d| io::Error::new(InvalidInput, d))
+            .and_then(|p| {
+                let file = args.outdir.join("alleles.bed");
+                let mut writer = File::create(file)?;
+                writebedtofile(&p, &mut writer)
+            })
+        {
+            eprintln!("{e}");
+        }
+    }
     #[cfg(feature = "pdf")]
     if let Err(e) = generatepdf(&locus, &locushashresult, &args.outdir) {
         eprintln!("{e}");
@@ -1699,7 +1734,7 @@ fn locushash(
 /// Prints the final success message with the program name, version, elapsed time, and output path.
 fn endmessage(firstinstant: &Instant, args: &Args) {
     println!(
-        "{} (version {}) done sucessfully in {:.3} seconds. Output files are located in {}.",
+        "{} (version {}) done successfully in {:.3} seconds. Output files are located in {}.",
         NAME.as_str(),
         VERSION,
         firstinstant.elapsed().as_secs_f32(),
@@ -1815,11 +1850,11 @@ fn printvalidatedalleles<T>(
 where
     T: AsRef<str>,
 {
-    let path = args.outdir.join("allallelesblast.fasta");
+    let path = args.outdir.join("allallelesblast.csv");
     let mut writer = File::create(path)?;
     printvalidatedallelesraw(&mut writer, release.as_ref(), args, locushash)?;
     let locushash = filtervalidatedallelesrecreate(locushash);
-    let path = args.outdir.join("validatedalleles.fasta");
+    let path = args.outdir.join("validatedalleles.csv");
     let mut writer = File::create(path)?;
     printvalidatedallelesraw(&mut writer, release, args, &locushash)
 }
