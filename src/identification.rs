@@ -286,7 +286,7 @@ pub(crate) fn locusallposition(
     }
     //Filter by locus
     blast.sort_unstable();
-    retainbestmatch(&mut blast);
+    //retainbestmatch(&mut blast);
     blast.shrink_to_fit();
     blast.iter_mut().for_each(|p| {
         if p.sstart > p.send {

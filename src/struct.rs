@@ -42,7 +42,6 @@ use serde::{Deserialize, Serialize, de};
 use serde_with::serde_as;
 use std::cmp::Ordering::{self, Equal};
 use std::collections::BTreeMap;
-use std::io::BufReader;
 use std::io::ErrorKind::{self, InvalidInput};
 use std::num::NonZero;
 use std::ops::{Add, Not, RangeInclusive, Sub};
@@ -2457,45 +2456,6 @@ impl LocusInfos {
             },
         ))
     }
-    /// Converts assembly coordinates of a hit into locus-relative coordinates.
-    ///
-    /// locusinposition / positioninlocus: inverse mappings between locus-relative
-    /// and assembly coordinates; both flip start/end when the locus is on the
-    /// minus strand and XOR the strands (`matchcomplement ^ complement`) to get
-    /// the effective strand.
-    pub(crate) fn locusinposition(
-        &self,
-        newstart: &Position,
-        newend: &Position,
-        complement: &Strand,
-        matchstart: &Position,
-        matchend: &Position,
-        matchcomplement: &Strand,
-    ) -> Option<(Position, Position, Strand)> {
-        if newend.length(newstart) < matchend.length(matchstart) {
-            return None;
-        }
-        let (start, end) = if self.strand.isrev() {
-            let end = newend.getobasedpos() - std::cmp::min(matchstart, matchend).getobasedpos();
-            let start = newend.getobasedpos() - std::cmp::max(matchstart, matchend).getobasedpos();
-            (start, end)
-        } else {
-            let start =
-                newstart.getobasedpos() + std::cmp::min(matchstart, matchend).getobasedpos();
-            let end = newstart.getobasedpos() + std::cmp::max(matchstart, matchend).getobasedpos();
-            (start, end)
-        };
-        let complement = matchcomplement.isrev() ^ complement.isrev();
-        Some((
-            Position::newfromoposition(start),
-            Position::newfromoposition(end),
-            if complement {
-                Strand::Minus
-            } else {
-                Strand::Plus
-            },
-        ))
-    }
     /// locusinposition / positioninlocus: inverse mappings between locus-relative
     /// and assembly coordinates; both flip start/end when the locus is on the
     /// minus strand and XOR the strands (`matchcomplement ^ complement`) to get
@@ -2794,6 +2754,7 @@ impl Genehit {
         construct
     }
     /// Returns the getgeneinfo.
+    #[allow(unused)]
     pub(crate) fn getgeneinfo(&self) -> &GeneInfosFinish {
         &self.geneinfo
     }

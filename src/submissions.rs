@@ -24,7 +24,7 @@
 #![deny(clippy::expect_used)]
 use crate::identification::{downloadmotifs, downloadref, fileforce, retainbestmatch};
 use crate::r#struct::{
-    Args, Blast, Blastcalc, Blastlevel, Blastmatch, Filecrea, GeneInfos, Genehit, GenesList, Locus,
+    Args, Blast, Blastcalc, Blastlevel, Blastmatch, Filecrea, GeneInfos, Genehit, Locus,
     LocusInfos, Name, Newfasta, Position, Positionstrand, ProgressReader, Seqresult, Species,
     Strand, safestring,
 };
@@ -628,7 +628,7 @@ pub(crate) fn matchmotif(
     .into_iter()
     .collect();
     //Filter by locus
-    retainbestmatch(&mut blast);
+    //retainbestmatch(&mut blast);
     if let Some(a) = locus {
         locusfiltering(a, &mut blast);
     }
@@ -702,7 +702,7 @@ pub(crate) fn genesblast(
     .into_iter()
     .collect();
     //Filter by locus
-    retainbestmatch(&mut blast);
+    //retainbestmatch(&mut blast);
     locusfiltering(locus, &mut blast);
     blast.iter_mut().for_each(|p| {
         if p.sstart > p.send {
@@ -927,7 +927,11 @@ where
                         continue;
                         //return Err(io::Error::new(ErrorKind::InvalidData, r.to_string()));
                     }
+                    if result.len().is_multiple_of(100) {
+                        retainbestmatch(&mut result); //Already reduce size of BLAST match
+                    }
                 }
+                retainbestmatch(&mut result);
             }
         };
     };
@@ -1116,8 +1120,7 @@ pub(crate) fn submit(
     c: &[Genehit],
     realspecies: &Species,
 ) -> Result<(), String> {
-    let dir = env::temp_dir();
-    let dirtemp = match TempDir::new_in(dir) {
+    let dirtemp = match TempDir::new() {
         Err(e) => return Err(format!("Cannot create archive directory, error is {e}")),
         Ok(p) => p,
     };
@@ -1136,7 +1139,7 @@ pub(crate) fn submit(
     motifs.iter_mut().for_each(|p| {
         if let Some(find) = locus
             .iter()
-            .find(|k| format!("{}:{}", k.getlocus(), k.getcontig()) == p.sseqid)
+            .find(|k| k.getcontig().eq_ignore_ascii_case(&p.sseqid))
             && let Some((newstart, newend, newcomplement)) = find.positioninlocus(
                 &Position::newfromoposition(p.sstart.try_into().unwrap_or_default()),
                 &Position::newfromoposition(p.send.try_into().unwrap_or_default()),
@@ -1148,25 +1151,13 @@ pub(crate) fn submit(
             p.complement = newcomplement;
         }
     });
-
     let mut c = c.to_vec();
     c.iter_mut().for_each(|hit| {
-        let db = hit.clone();
-        let chromo = db.getgeneinfo().getchromosome();
         if let Some(p) = hit.hit.as_mut()
-            && let Some(find) = locus.iter().find(|fi| fi.getcontig() == chromo)
             && let Some((start, end, complement)) = p.getpositionfromsubject()
-            && let Some((newstart, newend, newcomplement)) = find.locusinposition(
-                &start,
-                &end,
-                &complement,
-                &Position::newfromoposition(p.sstart.try_into().unwrap_or_default()),
-                &Position::newfromoposition(p.send.try_into().unwrap_or_default()),
-                &p.complement,
-            )
         {
-            p.sstart = newstart.getobasedpos().try_into().unwrap_or_default();
-            p.send = newend.getobasedpos().try_into().unwrap_or_default();
+            p.sstart = start.getobasedpos().try_into().unwrap_or_default();
+            p.send = end.getobasedpos().try_into().unwrap_or_default();
             p.qseqid = Name::new(
                 Some("GENE".to_string()),
                 p.getallelename().to_string(),
@@ -1174,12 +1165,12 @@ pub(crate) fn submit(
                 None,
                 start,
                 end,
-                complement,
+                complement.clone(),
             );
-            p.complement = newcomplement;
+            p.complement = complement;
         }
     });
-    let mut matche = csv::WriterBuilder::new()
+    /* let mut matche = csv::WriterBuilder::new()
         .comment(Some(b'#'))
         .delimiter(b'\t')
         .from_path(dir.join("motifs.txt"))
@@ -1196,7 +1187,7 @@ pub(crate) fn submit(
     for matches in c.iter().filter_map(|p| p.gethit()) {
         let _ = matche.serialize(matches);
     }
-    let _ = matche.flush();
+    let _ = matche.flush(); */
     let file = dir.join("newpotentialalleles.fasta");
     let sequence = filter_new_alleles(&c, &motifs).fold(String::new(), |mut acc, f| {
         if let Some(f) = f.gethit() {
