@@ -40,6 +40,7 @@ pub enum BedErrorKind {
     /// Erreur d'entrée/sortie lors de la lecture ou de l'écriture d'un fichier.
     Io(std::io::Error),
 }
+/// Generate BED records from GenesList
 pub(crate) fn generatebed<T: GenesList + Positionstrand>(entry: &[T]) -> BedResult<Vec<BedRecord>> {
     let mut start = Vec::with_capacity(entry.len());
     for elem in entry {
@@ -70,6 +71,7 @@ pub(crate) fn generatebed<T: GenesList + Positionstrand>(entry: &[T]) -> BedResu
     }
     Ok(start)
 }
+/// Write BED record to a writer
 pub(crate) fn writebedtofile<T>(beds: &[BedRecord], writer: &mut T) -> std::io::Result<()>
 where
     T: std::io::Write,
