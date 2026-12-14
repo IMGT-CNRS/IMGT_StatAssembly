@@ -20,7 +20,6 @@
 //! status enums, file wrapper (`Filecrea`) and the traits shared across modules.
 //!
 
-use crate::bed::{BedError, BedErrorKind, BedResult};
 use crate::submissions::{
     REQUESTCLIENT, getchromosomefromblast, getpositionfromblast, getspeciesfromncbi,
 };
@@ -2588,28 +2587,6 @@ impl Strand {
     /// Returns whether the strand is the forward (plus) strand.
     pub(crate) fn isfwd(&self) -> bool {
         self == &Strand::Plus
-    }
-    #[allow(unused)]
-    /// BED parsing
-    pub(crate) fn bedparsing<T: AsRef<str>>(string: T) -> BedResult<Strand> {
-        match string.as_ref().trim().to_lowercase().as_str() {
-            "." => Ok(Strand::Unknown),
-            "+" => Ok(Strand::Plus),
-            "-" => Ok(Strand::Minus),
-            _ => Err(BedError {
-                kind: BedErrorKind::Parse {
-                    line: None,
-                    message: format!("Invalid strand, got {}", string.as_ref().trim()),
-                },
-            }),
-        }
-    }
-    pub(crate) fn tobedstring(&self) -> String {
-        match self {
-            Strand::Plus => "+".to_string(),
-            Strand::Minus => "-".to_string(),
-            Strand::Unknown => ".".to_string(),
-        }
     }
 }
 impl Not for Strand {

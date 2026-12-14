@@ -31,7 +31,8 @@
 #![warn(clippy::expect_used)]
 #![warn(clippy::iter_over_hash_type)]
 #![deny(clippy::infinite_loop)]
-use crate::bed::{generatebed, writebedtofile};
+#![deny(unused_crate_dependencies)]
+use crate::bed::generatebed;
 use crate::identification::locusallposition;
 #[cfg(feature = "pdf")]
 use crate::pdf::generatepdf;
@@ -42,6 +43,7 @@ use crate::pileup::commandlinepileup;
 use crate::r#struct::AcceptedStatus::Rejected;
 use bio::io::fasta;
 use bio_types::sequence::SequenceRead;
+use biobed::BedFile;
 use clap::Parser;
 use extended_htslib::faidx;
 use itertools::Itertools;
@@ -1182,7 +1184,10 @@ fn findanalyse(
                     .and_then(|e| {
                         let file = args.outdir.join("alleles.bed"); //Creating the BED file
                         let mut writer = File::create(file)?;
-                        writebedtofile(&e, &mut writer)
+                        let mut file = BedFile::new();
+                        file.set_records(e);
+                        file.writeio(&mut writer)
+                            .map_err(|e| io::Error::new(InvalidInput, e))
                     })
                     .map(|_| ())
             }
@@ -1671,7 +1676,10 @@ fn main() -> ExitCode {
             .and_then(|p| {
                 let file = args.outdir.join("alleles.bed");
                 let mut writer = File::create(file)?;
-                writebedtofile(&p, &mut writer)
+                let mut file = BedFile::new();
+                file.set_records(p);
+                file.writeio(&mut writer)
+                    .map_err(|e| io::Error::new(InvalidInput, e))
             })
         {
             eprintln!("{e}");
