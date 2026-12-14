@@ -762,13 +762,19 @@ where
     data.iter()
         .filter(|p| p.getstatus().getstatus().isvalid())
         .filter(move |f| {
-            f.gethit().is_some_and(|f| {
+            let b = f.gethit().is_some_and(|f| {
                 motifs.iter().any(|p| {
                     checkoverlap(&p.getposrange(), &f.getposrange())
                         && p.getposrange() != f.getposrange()
                         && p.getposrange().count() > f.getposrange().count()
                 })
-            })
+            });
+            println!(
+                "Value is {} for {:?}",
+                b,
+                f.gethit().map_or(0..=0, |a| a.getposrange())
+            );
+            b
         })
 }
 //if there is space, BLAST would cut the header and parsing would fail, we therefore regenerate a file for reference without this issue
@@ -1152,11 +1158,14 @@ pub(crate) fn submit(
     let mut c = c.to_vec();
     c.iter_mut().for_each(|hit| {
         let db = hit.clone();
-        let chromo = db.getgeneinfo().getchromosome();
         if let Some(p) = hit.hit.as_mut()
-            && let Some(find) = locus.iter().find(|fi| fi.getcontig() == chromo)
+            && let Some(locus) = locus.iter().find(|fi| {
+                *fi.getcontig()
+                    == Name::from_str(&p.sseqid)
+                        .map_or(p.sseqid.to_string(), |p| p.numacc.unwrap_or_default())
+            })
             && let Some((start, end, complement)) = p.getpositionfromsubject()
-            && let Some((newstart, newend, newcomplement)) = find.locusinposition(
+            && let Some((newstart, newend, newcomplement)) = locus.locusinposition(
                 &start,
                 &end,
                 &complement,
@@ -1184,6 +1193,7 @@ pub(crate) fn submit(
         .delimiter(b'\t')
         .from_path(dir.join("motifs.txt"))
         .map_err(|e| format!("Error setting motifs match: {e}"))?;
+    motifs.sort_unstable();
     for matches in motifs.iter() {
         let _ = matche.serialize(matches);
     }
@@ -1213,15 +1223,15 @@ pub(crate) fn submit(
         eprintln!("An error has occured while priting sequence: {e}.");
         return Ok(());
     }
-    if sequence.trim().is_empty() && args.mytoken.is_none() && !asknonewalleles() {
-        println!("Exiting");
-        return Ok(());
-    }
     let link = Path::join(&args.outdir, "submission");
     #[cfg(target_family = "unix")]
     let _ = std::os::unix::fs::symlink(dirtemp.path(), &link);
     #[cfg(target_family = "windows")]
     let _ = std::os::windows::fs::symlink_dir(dirtemp.path(), &link);
+    if sequence.trim().is_empty() && args.mytoken.is_none() && !asknonewalleles() {
+        println!("Exiting");
+        return Ok(());
+    }
     if !args.nosubmit {
         let result = match &args.mytoken {
             Some(_) => Ok(()),
@@ -1265,7 +1275,7 @@ pub(crate) fn askforsubmission(
                 "IMGT does not currently support automatic submissions.".to_string(),
             )); */
 
-            return Ok(());
+            //return Ok(());
         }
         Ok(p) => {
             return Err(io::Error::new(
@@ -1361,7 +1371,7 @@ pub(crate) fn generatesequenceraw(
                 })
                 .unwrap_or("Sequence is unavailable".to_string());
             fastawriter.write(
-                &list.getcontig().to_string(),
+                &format!("{}:{}", list.getlocus(), list.getcontig()),
                 Some(&format!(
                     "{}:{}-{}/{}",
                     list.getlocushaplo(),
@@ -1521,11 +1531,7 @@ where
             for mut read in bam.rc_records().filter_map(Result::ok) {
                 if let Some(makeread) = Rc::get_mut(&mut read) {
                     //Alter CS tag to short version and remove MD tag (later version)
-                    if semver::Version::parse(VERSION)
-                        .is_ok_and(|f| f >= semver::Version::new(2, 1, 0))
-                    {
-                        let _ = makeread.remove_aux(b"MD");
-                    }
+                    let _ = makeread.remove_aux(b"MD");
                     if let Ok(cg) = makeread.getorgeneratecsblock(false) {
                         let _ = makeread.updateorsetcstag(&cg.cs);
                     }
