@@ -21,7 +21,8 @@
 //!
 
 use crate::submissions::{
-    REQUESTCLIENT, getchromosomefromblast, getpositionfromblast, getspeciesfromncbi,
+    REQUESTCLIENT, getchromosomefromblast, getlabelfromblast, getpositionfromblast,
+    getspeciesfromncbi,
 };
 use crate::{
     ALERTPERC, DELIMITERFASTA, MATCHREADS, MIN_PHREDSCORE, MIN_READLENGTH, SOFTCLIPRATIO,
@@ -613,8 +614,16 @@ impl Blastlevel {
     pub(crate) fn as_max_matches(&self) -> usize {
         match self {
             Blastlevel::Megablast => 2,
-            Blastlevel::Normal => 15,
+            Blastlevel::Normal => 25,
             Blastlevel::Minimum => 40,
+        }
+    }
+    /// Number of matches
+    pub(crate) fn as_hsps(&self) -> usize {
+        match self {
+            Blastlevel::Megablast => 5,
+            Blastlevel::Normal => 40,
+            Blastlevel::Minimum => 60,
         }
     }
 }
@@ -1714,9 +1723,13 @@ pub trait Blastcalc {
     fn getallelename(&self) -> &str {
         self.getquery().getallelefromblast()
     }
-    /// Get position of the lab&el, not position of the element
+    /// Get position of the label, not position of the element
     fn getpositionfromsubject(&self) -> Option<(Position, Position, Strand)> {
         getpositionfromblast(self.getsubject())
+    }
+    /// Get label from subject
+    fn getlabelfromsubject(&self) -> Option<String> {
+        getlabelfromblast(self.getsubject())
     }
     /// Get chromosome from blast, not position of the element
     #[allow(dead_code)]

@@ -32,6 +32,7 @@
 #![warn(clippy::iter_over_hash_type)]
 #![deny(clippy::infinite_loop)]
 #![deny(unused_crate_dependencies)]
+#![warn(clippy::invalid_regex)]
 use crate::bed::generatebed;
 use crate::identification::locusallposition;
 #[cfg(feature = "pdf")]
