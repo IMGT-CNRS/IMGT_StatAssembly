@@ -32,6 +32,7 @@
 #![warn(clippy::iter_over_hash_type)]
 #![deny(clippy::infinite_loop)]
 #![deny(unused_crate_dependencies)]
+#![warn(clippy::invalid_regex)]
 use crate::bed::generatebed;
 use crate::identification::locusallposition;
 #[cfg(feature = "pdf")]
@@ -1694,7 +1695,7 @@ fn main() -> ExitCode {
     .iter()
     .any(|(_, f)| f.iter().any(|g| g.onlynewalleles())) */
     {
-        //filternewandvalidatedalleles(&mut locushashresult);
+        filternewandvalidatedalleles(&mut locushashresult);
         if !locushashresult.is_empty() {
             match askforsubmission(&speciesblast, &locus, &args, &locushashresult) {
                 Ok(_) => (),

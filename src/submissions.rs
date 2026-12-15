@@ -24,7 +24,7 @@
 #![deny(clippy::expect_used)]
 use crate::identification::{downloadmotifs, downloadref, fileforce, retainbestmatch};
 use crate::r#struct::{
-    Args, Blast, Blastcalc, Blastlevel, Blastmatch, Filecrea, GeneInfos, Genehit, GenesList, Locus,
+    Args, Blast, Blastcalc, Blastlevel, Blastmatch, Filecrea, GeneInfos, Genehit, Locus,
     LocusInfos, Name, Newfasta, Position, Positionstrand, ProgressReader, Seqresult, Species,
     Strand, safestring,
 };
@@ -42,13 +42,14 @@ use indicatif::ProgressBar;
 use itertools::Itertools;
 use lazy_static::lazy_static;
 use quick_xml::events::Event;
+use regex::Regex;
 use reqwest::blocking::multipart;
 use reqwest::{StatusCode, tls};
 use std::cmp::{Ordering, max, min};
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::io::ErrorKind::InvalidData;
-use std::io::{BufWriter, IsTerminal, Seek, Write};
+use std::io::{BufWriter, Seek, Write};
 use std::num::NonZero;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -147,9 +148,10 @@ pub(crate) fn readfromterminal(
     force: bool,
 ) -> Option<bool> {
     let io = io::stdin();
-    if !io.is_terminal() {
+    /* if !io.is_terminal() {
+        eprintln!("Not a terminal.");
         return Some(false);
-    }
+    } */
     let mut data = String::new();
     loop {
         data.clear();
@@ -194,31 +196,47 @@ where
         .nth(3)
         .map(|f| f.to_string())
 }
-/// Parses the 5th pipe-separated field of a BLAST header into start/end positions and strand.
+/// Parses label of a BLAST header
+pub(crate) fn getlabelfromblast(text: &str) -> Option<String> {
+    text.to_ascii_uppercase()
+        .split("|")
+        .nth(4)
+        .map(|a| a.to_string())
+}
+/// Parses the position field of a BLAST header into start/end positions and strand.
 pub(crate) fn getpositionfromblast(text: &str) -> Option<(Position, Position, Strand)> {
-    text.to_ascii_uppercase().split("|").nth(4).and_then(|p| {
-        let p = p.replace("/", "..");
-        let mut split = p.splitn(3, "..");
-        match (
-            split.next().map(|p| p.parse::<u64>()),
-            split.next().map(|p| p.parse::<u64>()),
-            split.next().map(|a| a.trim()),
-        ) {
-            (Some(Ok(a)), Some(Ok(b)), c) => {
-                let complement = c.is_some_and(|f| !f.is_empty());
-                Some((
-                    Position::newfromoposition(a),
-                    Position::newfromoposition(b),
-                    if complement {
-                        Strand::Minus
-                    } else {
-                        Strand::Plus
-                    },
-                ))
-            }
-            _ => None,
+    let data = text
+        .to_ascii_uppercase()
+        .split("|")
+        .skip(4)
+        .fold(String::new(), |mut acc, f| {
+            acc.push_str(&format!("{}|", f));
+            acc
+        });
+    let data = data.replace("/", "..");
+    let regexp = Regex::new(r"\|([0-9]+)..([0-9]+)(.*)\|")
+        .unwrap_or_else(|_| unreachable!("Regexp should be fine"));
+    let split = regexp.captures(&data)?;
+    match (
+        split.get(1).map(|p| p.as_str().parse::<u64>()),
+        split.get(2).map(|p| p.as_str().parse::<i64>()),
+        split.get(3).map(|a| a.as_str().trim()),
+    ) {
+        (Some(Ok(a)), Some(Ok(b)), c) => {
+            let complement = c.is_some_and(|f| !f.is_empty());
+            let (first, allcomplement) = (b.unsigned_abs(), b.is_negative());
+            Some((
+                Position::newfromoposition(a),
+                Position::newfromoposition(first),
+                if complement || allcomplement {
+                    Strand::Minus
+                } else {
+                    Strand::Plus
+                },
+            ))
         }
-    })
+        _ => None,
+    }
 }
 /// Removes all ASCII whitespace from the string in place.
 pub(crate) fn removeallspaces(text: &mut String) {
@@ -226,7 +244,13 @@ pub(crate) fn removeallspaces(text: &mut String) {
 }
 #[must_use]
 /// Filters FASTA records by species or gene name, either keeping or removing the matches.
-pub(crate) fn fastafilter(text: &str, find: &str, present: bool, species: bool) -> String {
+pub(crate) fn fastafilter(
+    text: &str,
+    find: &str,
+    present: bool,
+    species: bool,
+    locus: Option<&Locus>,
+) -> String {
     let buffer = BufReader::new(text.as_bytes());
     let parser = fasta::Reader::new(buffer);
     let mut lines: Vec<String> = Vec::with_capacity(text.lines().count());
@@ -253,10 +277,11 @@ pub(crate) fn fastafilter(text: &str, find: &str, present: bool, species: bool) 
                     (true, false) => result.gene.contains(&find),
                 }
             }
-            Err(_e) => {
-                //eprintln!("Error parsing line: {}. Error is {e}", val);
+            Err(e) if locus.as_ref().is_none_or(|f| checklocus(&record, f)) => {
+                eprintln!("Error parsing line: {}. Error is {e}", val);
                 false
             }
+            Err(_) => false,
         };
         if keep {
             lines.push(record.to_string());
@@ -392,12 +417,12 @@ pub(crate) fn speciesandorphonfiltering(
     );
     let mut file = String::new();
     tempfile.getfile()?.read_to_string(&mut file)?;
-    let info = fastafilter(&file, species.getname(), true, true);
+    let info = fastafilter(&file, species.getname(), true, true, locus);
     let (info, file) = if orphonfilter {
         println!("Orphon filtering");
         (
-            fastafilter(&info, "/OR", false, false).replace(" ", "_"),
-            fastafilter(&file, "/OR", false, false).replace(" ", "_"),
+            fastafilter(&info, "/OR", false, false, locus).replace(" ", "_"),
+            fastafilter(&file, "/OR", false, false, locus).replace(" ", "_"),
         )
     } else {
         (info, file)
@@ -457,15 +482,17 @@ pub(crate) fn speciesandorphonfiltering(
         let records = read
             .records()
             .filter_map(Result::ok)
-            .filter(|a| a.check().is_ok())
+            .filter(|a| {
+                if a.check().is_ok() {
+                    true
+                } else {
+                    eprintln!("{} contains invalid characters. Skipped", a.id());
+                    false
+                }
+            })
             .filter(|p| checklocus(p, l));
         let seq = records.fold(String::new(), |mut acc, f| {
-            acc.push_str(&format!(
-                ">{} {}\n{}\n",
-                f.id(),
-                f.desc().unwrap_or_default(),
-                String::from_utf8_lossy(f.seq())
-            ));
+            acc.push_str(&format!("{}", f));
             acc
         });
         seq.trim().to_string()
@@ -605,7 +632,14 @@ pub(crate) fn matchmotif(
     locus: Option<&Locus>,
 ) -> io::Result<Vec<Blastmatch>> {
     let reference = match downloadmotifs(args).map(|mut a| {
-        speciesandorphonfiltering(&mut a, locus, "motifs".to_string(), species, false, false)
+        speciesandorphonfiltering(
+            &mut a,
+            locus,
+            "motifs".to_string(),
+            species,
+            false,
+            args.cachebypass,
+        )
     }) {
         Some(a) => a?,
         None => {
@@ -755,26 +789,21 @@ pub(crate) fn locuspos(
 pub(crate) fn filter_new_alleles<'a, T>(
     data: &'a [Genehit],
     motifs: &'a [T],
-) -> impl Iterator<Item = &'a Genehit>
+) -> impl Iterator<Item = (&'a T, &'a Genehit)>
 where
     T: Blastcalc + Debug,
 {
     data.iter()
         .filter(|p| p.getstatus().getstatus().isvalid())
-        .filter(move |f| {
-            let b = f.gethit().is_some_and(|f| {
-                motifs.iter().any(|p| {
+        .filter_map(move |raw| {
+            raw.gethit().and_then(|f| {
+                let r = motifs.iter().find(|p| {
                     checkoverlap(&p.getposrange(), &f.getposrange())
                         && p.getposrange() != f.getposrange()
                         && p.getposrange().count() > f.getposrange().count()
-                })
-            });
-            println!(
-                "Value is {} for {:?}",
-                b,
-                f.gethit().map_or(0..=0, |a| a.getposrange())
-            );
-            b
+                })?;
+                Some((r, raw))
+            })
         })
 }
 //if there is space, BLAST would cut the header and parsing would fail, we therefore regenerate a file for reference without this issue
@@ -859,7 +888,7 @@ where
             "-max_target_seqs",
             blastlevel.as_max_matches().to_string().as_str(),
             "-max_hsps",
-            blastlevel.as_max_matches().to_string().as_str(),
+            blastlevel.as_hsps().to_string().as_str(),
             "-outfmt",
             "6 qseqid sseqid qstart qend sstart send qlen length pident gaps sseq",
         ])
@@ -1157,7 +1186,6 @@ pub(crate) fn submit(
 
     let mut c = c.to_vec();
     c.iter_mut().for_each(|hit| {
-        let db = hit.clone();
         if let Some(p) = hit.hit.as_mut()
             && let Some(locus) = locus.iter().find(|fi| {
                 *fi.getcontig()
@@ -1176,41 +1204,25 @@ pub(crate) fn submit(
         {
             p.sstart = newstart.getobasedpos().try_into().unwrap_or_default();
             p.send = newend.getobasedpos().try_into().unwrap_or_default();
-            p.qseqid = Name::new(
+            p.sseqid = Name::new(
                 Some("GENE".to_string()),
                 p.getallelename().to_string(),
                 realspecies.to_string(),
-                None,
+                p.getlabelfromsubject(),
                 start,
                 end,
                 complement,
-            );
+            )
+            .to_string();
             p.complement = newcomplement;
         }
     });
-    let mut matche = csv::WriterBuilder::new()
-        .comment(Some(b'#'))
-        .delimiter(b'\t')
-        .from_path(dir.join("motifs.txt"))
-        .map_err(|e| format!("Error setting motifs match: {e}"))?;
-    motifs.sort_unstable();
-    for matches in motifs.iter() {
-        let _ = matche.serialize(matches);
-    }
-    let _ = matche.flush();
-    let mut matche = csv::WriterBuilder::new()
-        .comment(Some(b'#'))
-        .delimiter(b'\t')
-        .from_path(dir.join("motifs2.txt"))
-        .map_err(|e| format!("Error setting motifs match: {e}"))?;
-    for matches in c.iter().filter_map(|p| p.gethit()) {
-        let _ = matche.serialize(matches);
-    }
-    let _ = matche.flush();
     let file = dir.join("newpotentialalleles.fasta");
-    let sequence = filter_new_alleles(&c, &motifs).fold(String::new(), |mut acc, f| {
+    let sequence = filter_new_alleles(&c, &motifs).fold(String::new(), |mut acc, (matchs, f)| {
         if let Some(f) = f.gethit() {
-            let f: &dyn Blastcalc = f;
+            let mut new = f.clone();
+            new.sseqid = matchs.qseqid.to_string();
+            let f: &dyn Blastcalc = &new.clone();
             let f: &dyn Seqresult = &Newfasta::from(f);
             acc.push_str(&format!("\n{}", f));
         }
@@ -1274,8 +1286,7 @@ pub(crate) fn askforsubmission(
                 io::ErrorKind::NetworkUnreachable,
                 "IMGT does not currently support automatic submissions.".to_string(),
             )); */
-
-            //return Ok(());
+            return Ok(());
         }
         Ok(p) => {
             return Err(io::Error::new(
@@ -1622,13 +1633,13 @@ pub(crate) fn preparesubmission(path: &Path, species: &Species, args: &Args) -> 
                     eprintln!("Exiting");
                     return false;
                 }
-                (Ok(_), v) if v == "e" => {
+                (Ok(_), v) if v.trim().len() <= 2 => {
                     eprintln!("Exiting");
                     return false;
                 }
                 (Ok(_), v) if v.chars().all(|f| f.is_ascii_hexdigit()) && v.len() == 10 => break v,
                 (Ok(_), _) => {
-                    eprintln!("Token is 10 hexadecimal characters, please retry.");
+                    eprintln!("Token must be 10 hexadecimal characters, please retry.");
                 }
             };
         }
