@@ -1207,12 +1207,12 @@ pub(crate) fn submit(
             p.complement = complement;
         }
     });
+    motifs.sort_unstable();
     /* let mut matche = csv::WriterBuilder::new()
         .comment(Some(b'#'))
         .delimiter(b'\t')
         .from_path(dir.join("motifs.txt"))
         .map_err(|e| format!("Error setting motifs match: {e}"))?;
-    motifs.sort_unstable();
     for matches in motifs.iter() {
         let _ = matche.serialize(matches);
     }
@@ -1295,7 +1295,7 @@ pub(crate) fn askforsubmission(
                 io::ErrorKind::NetworkUnreachable,
                 "IMGT does not currently support automatic submissions.".to_string(),
             )); */
-            return Ok(());
+            //return Ok(());
         }
         Ok(p) => {
             return Err(io::Error::new(

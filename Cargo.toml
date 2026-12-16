@@ -65,6 +65,6 @@ auto_link_exclude_list = [
     "libpthread.so*",
 ]
 [features]
-default = ["pileup","pdf"]
+default = ["pileup"]
 pdf = ["dep:oxidize-pdf"]
 pileup = ["extended-htslib/pileuprayon"]
