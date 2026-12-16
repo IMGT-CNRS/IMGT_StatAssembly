@@ -43,7 +43,6 @@ use crate::pileup::commandlinepileup;
 //use crate::pileup::printpileup;
 use crate::r#struct::AcceptedStatus::Rejected;
 use bio::io::fasta;
-use bio_types::sequence::SequenceRead;
 use biobed::BedFile;
 use clap::Parser;
 use extended_htslib::faidx;
@@ -858,13 +857,13 @@ fn getmeancoveragelengthandphred(args: &Args) -> io::Result<Params> {
                             .iter()
                             .map(|a| <u8 as Into<u64>>::into(*a))
                             .sum::<u64>()
-                            / f.len().try_into().unwrap_or(1);
+                            / f.seq_len().try_into().unwrap_or(1);
                         let length = if f.mapq() == 0 {
                             0
                         } else {
                             u64::try_from(f.reference_end() - f.reference_start() + 1).unwrap_or(0)
                         };
-                        Some((1u64, f.len(), phred, length))
+                        Some((1u64, f.seq_len(), phred, length))
                     } else {
                         None
                     }

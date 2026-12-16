@@ -635,7 +635,7 @@ pub(crate) fn find_global_best_range(
         }
         groups
             .entry(secondhap.clone())
-            .or_insert_with_key(|key| insertion(&blast, &bornes, subject, key));
+            .or_insert_with_key(|key| insertion(&blast, &bornes, subject.to_string(), key));
     }
     let mut loc: Vec<LocusInfos> = groups
         .into_iter()

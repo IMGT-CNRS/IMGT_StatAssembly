@@ -365,6 +365,23 @@ impl Filecrea {
         self.delete = false;
     }
     #[allow(unused)]
+    /// NOOP for permanent files
+    pub(crate) fn keeptemp(mut self) -> io::Result<Self> {
+        if self.istemp() {
+            let path = self.getpath().to_path_buf();
+            let file = std::mem::replace(&mut self.file, Filechoice::Plain(path));
+            let filechoice = if let Filechoice::Temp(a) = file {
+                a
+            } else {
+                unreachable!("Is a temp file")
+            };
+            filechoice.keep()?;
+            Ok(self)
+        } else {
+            Ok(self)
+        }
+    }
+    #[allow(unused)]
     /// Converts a temporary file into a permanent file at the same path.
     pub(crate) fn transformtempintofile(mut self) -> Option<Self> {
         let file = std::mem::replace(&mut self.file, Filechoice::Temp(NamedTempFile::new().ok()?));

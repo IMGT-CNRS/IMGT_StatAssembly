@@ -300,7 +300,7 @@ pub(crate) fn fastafilter(
 pub(crate) fn checkoverlap(a: &RangeInclusive<usize>, b: &RangeInclusive<usize>) -> bool {
     max(a.start(), b.start()) <= min(a.end(), b.end())
 }
-/// Returns true if the file exists and was accessed within the last 7 days.
+/// Returns true if the file exists and was created within the last 7 days.
 pub(crate) fn fileincache<T>(tempfile: T) -> bool
 where
     T: AsRef<Path>,
@@ -312,10 +312,12 @@ where
         .as_ref()
         .metadata()
         .and_then(|p| {
-            p.accessed()
-                .map(|p| p.elapsed().map(|p| p < Duration::new(3600 * 24 * 7, 0)))
+            p.created().map(|p| {
+                p.elapsed()
+                    .is_ok_and(|p| p < Duration::new(3600 * 24 * 7, 0))
+            })
         })
-        .is_ok_and(|f| f.unwrap_or_default())
+        .is_ok_and(|f| f) //Check f is true meaning the file was created in the last 7 days. Ok(false) must return false
 }
 /// Checks that the `blastn` executable is available in PATH and runs successfully.
 pub(crate) fn checkifblastpresent() -> bool {

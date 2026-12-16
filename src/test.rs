@@ -24,7 +24,7 @@
 mod tests {
     use std::{
         collections::{BTreeMap, BTreeSet},
-        fs::{self},
+        fs,
         io::{BufRead, BufReader, Cursor, ErrorKind::UnexpectedEof, Read as read2, Seek, Write},
         ops::Add,
         path::{Path, PathBuf},
@@ -48,7 +48,8 @@ mod tests {
         },
         submissions::{
             BORNESLINK, RELEASELINK, REQUESTCLIENT, checkifblastpresent, decompressseq,
-            generatelightbam, generatesequence, generatesequenceraw, getprogressbarclassic,
+            fileincache, generatelightbam, generatesequence, generatesequenceraw,
+            getprogressbarclassic,
         },
     };
     use clap::Parser;
@@ -60,7 +61,7 @@ mod tests {
     use itertools::{Itertools, zip_eq};
     #[allow(unused)]
     use num_format::{Locale, ToFormattedString};
-    use tempfile::{NamedTempFile, TempDir};
+    use tempfile::{NamedTempFile, TempDir, env};
     #[test]
     /// Test: asserts that BLAST is installed and working.
     fn checkblast() {
@@ -196,6 +197,13 @@ mod tests {
             !block.contains(&borne),
             "borne completely outside must NOT be inserted"
         );
+    }
+    #[test]
+    fn testcache() {
+        let test = env::temp_dir().join("inexistant.txt");
+        assert!(!fileincache(test), "File should not exist");
+        let justcreated = Filecrea::createtemp(None::<PathBuf>, None).unwrap();
+        assert!(fileincache(justcreated.getpath()), "File should exist"); //The file is dropped here
     }
     #[test]
     fn testposition() {
