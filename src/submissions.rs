@@ -1191,10 +1191,23 @@ pub(crate) fn submit(
     let mut c = c.to_vec();
     c.iter_mut().for_each(|hit| {
         if let Some(p) = hit.hit.as_mut()
+            && let Some(locus) = locus.iter().find(|fi| {
+                *fi.getcontig()
+                    == Name::from_str(&p.sseqid)
+                        .map_or(p.sseqid.to_string(), |p| p.numacc.unwrap_or_default())
+            })
             && let Some((start, end, complement)) = p.getpositionfromsubject()
+            && let Some((newstart, newend, newcomplement)) = locus.locusinposition(
+                &start,
+                &end,
+                &complement,
+                &Position::newfromoposition(p.sstart.try_into().unwrap_or_default()),
+                &Position::newfromoposition(p.send.try_into().unwrap_or_default()),
+                &p.complement,
+            )
         {
-            p.sstart = start.getobasedpos().try_into().unwrap_or_default();
-            p.send = end.getobasedpos().try_into().unwrap_or_default();
+            p.sstart = newstart.getobasedpos().try_into().unwrap_or_default();
+            p.send = newend.getobasedpos().try_into().unwrap_or_default();
             p.qseqid = Name::new(
                 Some("GENE".to_string()),
                 p.getallelename().to_string(),
