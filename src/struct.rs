@@ -2489,6 +2489,7 @@ impl LocusInfos {
     /// and assembly coordinates; both flip start/end when the locus is on the
     /// minus strand and XOR the strands (`matchcomplement ^ complement`) to get
     /// the effective strand.
+    #[allow(dead_code)]
     pub(crate) fn positioninlocus(
         &self,
         start: &Position,
