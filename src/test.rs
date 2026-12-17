@@ -337,7 +337,7 @@ mod tests {
         let args4 = Args::try_parse_from(fake_args)
             .map_err(|f| f.to_string())
             .unwrap();
-        let (locus, _, _) = locusposparser(&args4, &human, false).unwrap();
+        let (locus, ..) = locusposparser(&args4, &human, false).unwrap();
         let first = locus.first().unwrap();
         let mut args: Vec<String> = vec!["faidx", "-n", "100", "example_files/assembly.fasta"]
             .into_iter()

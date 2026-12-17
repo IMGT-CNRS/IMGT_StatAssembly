@@ -34,7 +34,7 @@
 #![deny(unused_crate_dependencies)]
 #![warn(clippy::invalid_regex)]
 use crate::bed::generatebed;
-use crate::identification::locusallposition;
+use crate::identification::{locusallposition, sendresult};
 #[cfg(feature = "pdf")]
 use crate::pdf::generatepdf;
 #[cfg(feature = "pileup")]
@@ -67,8 +67,8 @@ use strum::IntoEnumIterator;
 //use noodles_fasta::{self as fasta, record::Sequence};
 use crate::r#struct::*;
 use crate::submissions::{
-    GITHUBHOME, GITHUBVERSION, INVALIDCOVERAGE, NOTENOUGHMATCHREADS, REQUESTCLIENT,
-    SOFTCLIPTOOMUCH, SUSPICIOUSPOSITIONALERT, askforsubmission, checkifblastpresent,
+    GITHUBHOME, GITHUBVERSION, INVALIDCOVERAGE, NOTENOUGHMATCHREADS, RELEASELINK, REQUESTCLIENT,
+    SOFTCLIPTOOMUCH, SUSPICIOUSPOSITIONALERT, VQUESTLINK, askforsubmission, checkifblastpresent,
     generatelightbam, generatesequence, generatesplitsequence, genesblast, getprogressbarclassic,
     getprogressbarspin, positionfiltering,
 };
@@ -1284,7 +1284,24 @@ fn getdrawingmaps<'a>(
 /// (read counting, graph generation, gene analysis, allele validation), and writes all outputs.
 fn main() -> ExitCode {
     let mut args = Args::parse();
-    if !args.noversioncheck {
+    match (
+        args.nointernet.as_ref(),
+        args.nointernet.as_ref().map_or(checkinternet(), |_| true),
+    ) {
+        (None, false) => {
+            eprintln!(
+                "{} requires internet connection in this configuration. Please activate internet or consider providing reference directory accessible here with --nointernet argument: {}.",
+                NAME.as_str(),
+                VQUESTLINK.as_str()
+            );
+            return ExitCode::FAILURE;
+        }
+        (Some(_), _) => {
+            eprintln!("No internet activated, program will continue with local provided data.");
+        }
+        _ => (),
+    };
+    if args.nointernet.is_none() && !args.noversioncheck {
         checknewversion();
     }
     if !args.lowmemory
@@ -1299,12 +1316,15 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     let firstinstant = Instant::now();
-    let speciesblast = match Species::new(&args.species) {
-        Ok(b) => b,
-        Err(e) => {
-            eprintln!("Species {} has failed: {e}", args.species);
-            return ExitCode::FAILURE;
-        }
+    let speciesblast = match args.nointernet.as_ref() {
+        Some(_) => Species::newunchecked(&args.species),
+        None => match Species::new(&args.species) {
+            Ok(a) => a,
+            Err(e) => {
+                eprintln!("Species {} has failed: {e}", args.species);
+                return ExitCode::FAILURE;
+            }
+        },
     };
     println!(
         "{} is {} (taxon: {}).",
@@ -1699,7 +1719,7 @@ fn main() -> ExitCode {
     if let Err(e) = generatepdf(&locus, &locushashresult, &args.outdir) {
         eprintln!("{e}");
     }
-    if !args.nosubmit
+    if !args.nosubmit || args.nointernet.is_some()
     /* && locushashresult
     .iter()
     .any(|(_, f)| f.iter().any(|g| g.onlynewalleles())) */
@@ -3142,12 +3162,16 @@ where
     //root.present().map_err(|_| Box::new(io::Error::new(io::ErrorKind::InvalidInput, "Unable to write result to file, please make sure 'plotters-doc-data' dir exists under current dir")))?;
     Ok(())
 }
+/// Check internet is present or warn the user
+fn checkinternet() -> bool {
+    sendresult(&REQUESTCLIENT, &RELEASELINK, true).is_ok()
+}
 /// Check if a new version of the software is available and warn the user
 pub(crate) fn checknewversion() {
     let r = match REQUESTCLIENT
         .get(GITHUBVERSION.to_string())
         .send()
-        .map(|a| a.json::<Vec<GitLabTag>>())
+        .map(|a| a.json::<Vec<GithubTag>>())
     {
         Ok(a) => a,
         Err(e) => {
@@ -3155,31 +3179,35 @@ pub(crate) fn checknewversion() {
             return;
         }
     };
-    let r = if let Ok(r) = r {
-        r
+    let mut r = if let Ok(r) = r {
+        //Get all tags and sort
+        r.into_iter()
+            .filter_map(|b| {
+                semver::Version::from_str(&b.r#ref.replace("refs/tags/v", "").to_string()).ok()
+            })
+            .collect::<Vec<semver::Version>>()
     } else {
         return;
     };
-    if let Some(a) = r.first() {
-        let version = &a.name;
-        let semver = semver::Version::from_str(&version.replace("v", "").to_string());
+    r.sort_unstable();
+    if let Some(semver) = r.last() {
         let actualversion = semver::Version::from_str(VERSION);
         match (semver, actualversion) {
-            (Ok(liveversion), Ok(actual))
+            (liveversion, Ok(actual))
                 if liveversion.gt(&actual) && liveversion.patch > actual.patch =>
             {
                 eprintln!(
-                    "A patch version of {} is available ({}). Please update when possible at {}.",
+                    "A patch version of {} is available ({}). Please update at {} when possible.",
                     NAME.as_str(),
-                    version,
+                    liveversion,
                     *GITHUBHOME
                 );
             }
-            (Ok(liveversion), Ok(actual)) if liveversion.gt(&actual) => {
+            (liveversion, Ok(actual)) if liveversion.gt(&actual) => {
                 eprintln!(
                     "Another version of {} is available ({}). Please update at {} when possible.",
                     NAME.as_str(),
-                    version,
+                    liveversion,
                     *GITHUBHOME
                 );
             }

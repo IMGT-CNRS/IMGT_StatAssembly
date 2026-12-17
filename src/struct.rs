@@ -182,6 +182,9 @@ pub(crate) struct Args {
     /// Do one analysis after the other; if low memory
     #[arg(long)]
     pub(crate) lowmemory: bool,
+    /// No internet, providing the release for genes
+    #[arg(long, short = 'N')]
+    pub(crate) nointernet: Option<PathBuf>,
 }
 /// Set position and strand
 pub(crate) trait Positionstrand {
@@ -466,10 +469,10 @@ impl From<Filecrea> for PathBuf {
         value.getpath().to_path_buf()
     }
 }
-/// Name of the gitlabtag (need for parsing)
+/// Name of the githubtag (need for parsing)
 #[derive(Debug, Deserialize)]
-pub(crate) struct GitLabTag {
-    pub(crate) name: String,
+pub(crate) struct GithubTag {
+    pub(crate) r#ref: String,
 }
 #[derive(Default, Debug, Clone, PartialEq, Eq, ValueEnum)]
 pub(crate) enum Command {
@@ -2484,11 +2487,49 @@ impl LocusInfos {
             },
         ))
     }
+    /// Converts assembly coordinates of a hit into locus-relative coordinates.
+    ///
     /// locusinposition / positioninlocus: inverse mappings between locus-relative
     /// and assembly coordinates; both flip start/end when the locus is on the
     /// minus strand and XOR the strands (`matchcomplement ^ complement`) to get
     /// the effective strand.
-    #[allow(dead_code)]
+    pub(crate) fn locusinposition(
+        &self,
+        newstart: &Position,
+        newend: &Position,
+        complement: &Strand,
+        matchstart: &Position,
+        matchend: &Position,
+        matchcomplement: &Strand,
+    ) -> Option<(Position, Position, Strand)> {
+        if newend.length(newstart) < matchend.length(matchstart) {
+            return None;
+        }
+        let (start, end) = if self.strand.isrev() {
+            let end = newend.getobasedpos() - std::cmp::min(matchstart, matchend).getobasedpos();
+            let start = newend.getobasedpos() - std::cmp::max(matchstart, matchend).getobasedpos();
+            (start, end)
+        } else {
+            let start =
+                newstart.getobasedpos() + std::cmp::min(matchstart, matchend).getobasedpos();
+            let end = newstart.getobasedpos() + std::cmp::max(matchstart, matchend).getobasedpos();
+            (start, end)
+        };
+        let complement = matchcomplement.isrev() ^ complement.isrev();
+        Some((
+            Position::newfromoposition(start),
+            Position::newfromoposition(end),
+            if complement {
+                Strand::Minus
+            } else {
+                Strand::Plus
+            },
+        ))
+    }
+    /// locusinposition / positioninlocus: inverse mappings between locus-relative
+    /// and assembly coordinates; both flip start/end when the locus is on the
+    /// minus strand and XOR the strands (`matchcomplement ^ complement`) to get
+    /// the effective strand.
     pub(crate) fn positioninlocus(
         &self,
         start: &Position,

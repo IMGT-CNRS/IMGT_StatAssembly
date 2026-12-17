@@ -131,8 +131,8 @@ lazy_static! {
         WEBSERVER.as_str(),
           "/download/GENE-DB/IMGTGENEDB-ReferenceSequences.fasta-nt-WithoutGaps-F+ORF+allP"
     );
-    pub static ref GITHUBVERSION: String = "https://src.koda.cnrs.fr/api/v4/projects/imgt-igh%2Fstatassembly/repository/tags".to_string();
-    pub static ref GITHUBHOME: String = "https://src.koda.cnrs.fr/imgt-igh/statassembly".to_string();
+    pub static ref GITHUBVERSION: String = "https://api.github.com/repos/IMGT-CNRS/IMGT_StatAssembly/git/matching-refs/tags".to_string();
+    pub static ref GITHUBHOME: String = "https://github.com/IMGT-CNRS/IMGT_StatAssembly".to_string();
     pub static ref SUBMISSIONLINK: String = format!(
         "{}{}",
         WEBSERVER.as_str(),
@@ -1191,16 +1191,24 @@ pub(crate) fn submit(
     let mut c = c.to_vec();
     c.iter_mut().for_each(|hit| {
         if let Some(p) = hit.hit.as_mut()
-            && locus.iter().any(|fi| {
+            && let Some(find) = locus.iter().find(|fi| {
                 *fi.getcontig()
                     == Name::from_str(&p.sseqid)
                         .map_or(p.sseqid.to_string(), |p| p.numacc.unwrap_or_default())
             })
             && let Some((start, end, complement)) = p.getpositionfromsubject()
+            && let Some((newstart, newend, newcomplement)) = find.locusinposition(
+                &start,
+                &end,
+                &complement,
+                &Position::newfromoposition(p.sstart.try_into().unwrap_or_default()),
+                &Position::newfromoposition(p.send.try_into().unwrap_or_default()),
+                &p.complement,
+            )
         {
             //TODO: Alter positions
-            p.sstart = start.getobasedpos().try_into().unwrap_or_default();
-            p.send = end.getobasedpos().try_into().unwrap_or_default();
+            p.sstart = newstart.getobasedpos().try_into().unwrap_or_default();
+            p.send = newend.getobasedpos().try_into().unwrap_or_default();
             p.qseqid = Name::new(
                 Some("GENE".to_string()),
                 p.getallelename().to_string(),
@@ -1210,7 +1218,7 @@ pub(crate) fn submit(
                 end,
                 complement.clone(),
             );
-            p.complement = complement;
+            p.complement = newcomplement;
         }
     });
     motifs.sort_unstable();

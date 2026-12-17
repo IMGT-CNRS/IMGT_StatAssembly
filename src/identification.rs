@@ -222,19 +222,47 @@ pub(crate) fn locusallposition(
         .assembly
         .as_ref()
         .ok_or(io::Error::new(InvalidFilename, "No assembly given"))?;
-    let infos = if args.nobornes {
+    let infos = if args.nobornes || args.nointernet.is_some() {
         None
     } else {
         downloadbornes(args)
     };
     let (bornespath, referencepath, releaseversion) = match (
         infos,
-        downloadref(true, args.cachebypass, &None).map(|(mut a, b)| {
-            (
-                speciesandorphonfiltering(&mut a, None, b.clone(), species, true, args.cachebypass),
-                b,
+        args.nointernet
+            .as_ref()
+            .map_or_else(
+                || downloadref(true, args.cachebypass, &None),
+                |e| {
+                    let file = Filecrea::createfrompath(e);
+                    let value = file.getfile().is_ok_and(|f| {
+                        let buffer = BufReader::new(&f);
+                        let fasta = fasta::Reader::from_bufread(buffer);
+                        let count = fasta.records().count() > 0;
+                        let buffer = BufReader::new(f);
+                        let fasta = fasta::Reader::from_bufread(buffer);
+                        count && fasta.records().all(|p| p.is_ok_and(|p| p.check().is_ok()))
+                    });
+                    if value {
+                        Some((Filecrea::createfrompath(e), "Unknown".to_string()))
+                    } else {
+                        None
+                    }
+                },
             )
-        }),
+            .map(|(mut a, b)| {
+                (
+                    speciesandorphonfiltering(
+                        &mut a,
+                        None,
+                        b.clone(),
+                        species,
+                        true,
+                        args.cachebypass,
+                    ),
+                    b,
+                )
+            }),
     ) {
         (Some(a), Some((b, c))) => (Some(a), b?, c),
         (None, Some((b, c))) if args.nobornes => (None, b?, c),
@@ -249,7 +277,7 @@ pub(crate) fn locusallposition(
         _ => {
             return Err(io::Error::new(
                 ErrorKind::InvalidData,
-                "Reference from IMGT cannot be downloaded",
+                "Reference from IMGT cannot be downloaded or the file provided is invalid IMGT fasta file.",
             ));
         }
     };
@@ -729,6 +757,9 @@ pub(crate) fn sendresult(
             }
         }
         Err(e) if e.is_timeout() => Err(format!("Error getting URL (timeout): {e}").to_string()),
+        Err(e) if e.is_connect() => {
+            Err(format!("Error getting URL (internet down?): {e}").to_string())
+        }
         Err(e) => Err(format!("Error getting URL: {e}").to_string()),
     }
 }
@@ -799,6 +830,9 @@ pub(crate) fn sendresultcompressed(
             }
         }
         Err(e) if e.is_timeout() => Err(format!("Error getting URL (timeout): {e}").to_string()),
+        Err(e) if e.is_connect() => {
+            Err(format!("Error getting URL (internet down?): {e}").to_string())
+        }
         Err(e) => Err(format!("Error getting URL: {e}").to_string()),
     }
 }

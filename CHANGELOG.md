@@ -1,3 +1,8 @@
+## v[2.3.0] - 2026-12-20
+
+- Allow no internet parameters
+- Fix internet issues with temp files
+
 ## v[2.2.0] - 2026-11-27
 
 - Add position to gene graph
