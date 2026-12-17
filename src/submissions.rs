@@ -654,7 +654,7 @@ pub(crate) fn matchmotif(
     let mut blast: Vec<Blast> = match blastcommand(
         reference,
         subject.to_path_buf().into(),
-        Blastlevel::default(),
+        Blastlevel::Megablast,
     ) {
         Ok(b) => b,
         Err(e) => {

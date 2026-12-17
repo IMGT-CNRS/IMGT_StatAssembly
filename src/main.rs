@@ -541,7 +541,7 @@ fn locusposparser(
 /// Generates or filters a BLAST gene list for the given loci.
 /// If no list is provided, it runs BLAST via `locusallposition`; otherwise it filters the existing list.
 fn generategenelist(
-    blastlist: &Option<Vec<Blastmatch>>,
+    blastlist: Option<&Vec<Blastmatch>>,
     speciesblast: &Species,
     locus: &[LocusInfos],
     args: &Args,
@@ -1169,12 +1169,22 @@ fn findanalyse(
         eprintln!("Error setting new locus result: {e}");
         return;
     };
+    let blastcheck = match blastcheck {
+        None => match generategenelist(None, speciesblast, locus, args) {
+            Err(e) => {
+                eprintln!("Cannot generate gene list. Error is {e}");
+                return;
+            }
+            Ok((a, _)) => a,
+        },
+        Some(a) => Some(a.clone()),
+    };
     if blastcheck.as_ref().is_none_or(|a| a.is_empty()) {
         eprintln!("Error setting gene list result. Empty list.");
         return;
     }
     if args.assembly.is_some() {
-        let v = match generategenelist(blastcheck, speciesblast, locus, args) {
+        let v = match generategenelist(blastcheck.as_ref(), speciesblast, locus, args) {
             Ok((Some(a), _)) => {
                 let mut genelist = getgeneinfos(&a);
                 printgenelist(&mut genelist, args, false)
@@ -1556,7 +1566,7 @@ fn main() -> ExitCode {
                 //We have an assembly
                 if args.assembly.is_some() && blastpresent {
                     let data = match generategenelist(
-                        &blastcheck,
+                        blastcheck.as_ref(),
                         &speciesblast,
                         unmergelocus(oldlocus.to_vec()).as_slice(),
                         &args,

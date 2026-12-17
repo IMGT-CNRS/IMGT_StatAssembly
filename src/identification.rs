@@ -67,7 +67,7 @@ where
         let subjectbis = subject.as_ref().to_path_buf();
         let _ = File::open(subject.as_ref())?; //Check subject can be opened and drop it directly
         let blast = s.spawn(move || {
-            let b = match blastcommand(referencepath, subjectbis.into(), Blastlevel::Normal) {
+            let b = match blastcommand(referencepath, subjectbis.into(), Blastlevel::default()) {
                 Ok(b) => b,
                 Err(e) => {
                     return Err(io::Error::new(ErrorKind::InvalidData, e));
@@ -364,7 +364,7 @@ pub(crate) fn retainbestmatch(blast: &mut Vec<Blast>) {
 /// Downloads the IMGT bornes FASTA (gzipped) into the temp dir, using a 7-day cache unless bypassed.
 pub(crate) fn downloadbornes(args: &Args) -> Option<Filecrea> {
     println!("Downloading bornes sequence from IMGT");
-    let tempfile = match fileforce(
+    let mut tempfile = match fileforce(
         Path::join(&env::temp_dir(), "bornes.fasta"),
         args.cachebypass,
     ) {
@@ -374,22 +374,29 @@ pub(crate) fn downloadbornes(args: &Args) -> Option<Filecrea> {
             return None;
         }
     };
-    if tempfile.istemp() || !tempfile.getpath().is_file() {
+    if fileneedredownload(&tempfile) {
         println!("Downloading IMGT bornes, please wait...");
         let rawfile = tempfile.setfile();
         match sendresultcompressed(&REQUESTCLIENT, BORNESLINK.as_str(), false) {
-            Ok(e) => match rawfile.map(|mut f| f.write_all(e.as_bytes())) {
+            Ok(e) if !e.trim().is_empty() => match rawfile.map(|mut f| f.write_all(e.as_bytes())) {
                 Ok(Ok(_)) => {
                     println!("Success.");
                     Some(tempfile)
                 }
                 _ => {
                     eprintln!("Cannot write bornes in sequence.");
+                    tempfile.flagtodelete();
                     None
                 }
             },
+            Ok(_) => {
+                eprintln!("IMGT bornes data retrieval failed because no bytes were found.");
+                tempfile.flagtodelete();
+                None
+            }
             Err(e) => {
-                println!("IMGT bornes data retrieval failed because: {e}.");
+                eprintln!("IMGT bornes data retrieval failed because: {e}.");
+                tempfile.flagtodelete();
                 None
             }
         }
@@ -409,7 +416,7 @@ pub(crate) fn downloadmotifs(args: &Args) -> Option<Filecrea> {
             return None;
         }
     };
-    if file.istemp() || !fileincache(file.getpath()) {
+    if fileneedredownload(&file) || !fileincache(file.getpath()) {
         println!("Downloading IMGT motifs, please wait...");
         match sendresultcompressed(&REQUESTCLIENT, MOTIFLINK.as_str(), false) {
             Ok(e) => {
@@ -803,6 +810,15 @@ pub(crate) fn fileforce<T: AsRef<Path>>(path: T, force: bool) -> io::Result<File
         Ok(Filecrea::createfrompath(path.as_ref()))
     }
 }
+/// Check file was downloaded correctly
+fn fileneedredownload(tempfile: &Filecrea) -> bool {
+    !tempfile.getpath().is_file()
+        || tempfile.istemp()
+        || tempfile.getfile().ok().is_none_or(|mut b| {
+            let mut buf = [0; 1]; //Could not read at least 1 byte
+            b.read_exact(&mut buf).is_err()
+        })
+}
 /// Downloads the IMGT/GENE-DB reference FASTA for the requested (or latest) release, using a cache unless bypassed.
 pub(crate) fn downloadref(
     allowdownload: bool,
@@ -828,7 +844,7 @@ pub(crate) fn downloadref(
         ));
     };
     println!("Release version is {}", releaseversion);
-    let tempfile = match fileforce(
+    let mut tempfile = match fileforce(
         Path::join(&env::temp_dir(), format!("refseq{}.fasta", releaseversion)),
         force,
     ) {
@@ -838,13 +854,13 @@ pub(crate) fn downloadref(
             return None;
         }
     };
-    if !tempfile.getpath().is_file() || tempfile.istemp() {
+    if fileneedredownload(&tempfile) {
         println!(
             "Downloading IMGT/GENE-DB release {}, please wait...",
             releaseversion
         );
         match sendresult(&REQUESTCLIENT, VQUESTLINK.as_str(), false) {
-            Ok(e) => {
+            Ok(e) if !e.trim().is_empty() => {
                 match tempfile.setfile().map(|mut f| f.write_all(e.as_bytes())) {
                     Ok(Ok(_)) => (),
                     Err(e) | Ok(Err(e)) => {
@@ -854,8 +870,14 @@ pub(crate) fn downloadref(
                 }
                 println!("Success.")
             }
+            Ok(_) => {
+                println!("IMGT/GENE-DB data retrieval failed because no data was extracted.");
+                tempfile.flagtodelete();
+                return None;
+            }
             Err(e) => {
                 println!("IMGT/GENE-DB data retrieval failed because: {e}.");
+                tempfile.flagtodelete();
                 return None;
             }
         }

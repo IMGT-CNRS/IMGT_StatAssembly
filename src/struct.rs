@@ -611,7 +611,6 @@ where
 /// Level of BLAST allowed by BLAST
 #[derive(Clone, Debug, PartialEq, PartialOrd, Ord, Default, Eq, Hash)]
 pub(crate) enum Blastlevel {
-    #[allow(unused)]
     Megablast,
     #[default]
     Normal,
