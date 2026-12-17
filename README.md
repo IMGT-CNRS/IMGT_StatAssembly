@@ -98,6 +98,8 @@ The script has three different command (last argument):
 - `analyze` allows the analysis of IG/TR loci and genes.
 - `full` launches find command then analyze command.
 
+**Software needs network access to access IMGT servers in find and full mode.**
+
 ### Find
 
 By giving the assembly, you can generate the gene list and the locus position. The BAM file is not required for this part only.
