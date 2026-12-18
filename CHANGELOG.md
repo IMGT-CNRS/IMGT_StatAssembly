@@ -1,7 +1,10 @@
-## v[2.3.0] - 2026-12-20
+## v[2.3.1] - 2026-12-20
 
 - Allow no internet parameters
 - Fix internet issues with temp files
+- Addition of BED file
+- Correction with motif matching for submissions
+- Genes graph in example_files put as ZIP file
 
 ## v[2.2.0] - 2026-11-27
 

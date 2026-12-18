@@ -56,11 +56,10 @@ jobs:
           fi
       - name: Save tag name
         env:
-          TAG_NAME: ${{ steps.tag.outputs.tag-name }}
-        run: echo "$TAG_NAME" > tagname.txt
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-tag
-          path: tagname.txt
-          retention-days: 1
+          TAG_NAME: ${{ needs.tag.outputs.tagname }}
+        run: |
+          if [[ -z "$TAG_NAME" ]]; then
+            echo "ERROR: tagname output is empty" >&2
+            exit 1
+          fi
+          echo "$TAG_NAME" > tagname.txt
