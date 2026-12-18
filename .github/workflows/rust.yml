@@ -40,22 +40,22 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Get release tag
-          id: release
-          env:
-            VERSION: ${{ inputs.version }}
-            EVENT: ${{ github.event_name }}
-            PUSH_TAG: ${{ github.ref_name }}
-          run: |
-            set -euo pipefail
-            if [[ "$EVENT" == "workflow_run" ]]; then
-              echo "Reading tag from tagname.txt artifact"
-              test -s tagname.txt
-              TAG=$(cat tagname.txt)
-            elif [[ "$EVENT" == "workflow_dispatch" ]]; then
-              TAG="$VERSION"
-            else
-              TAG="$PUSH_TAG"
-            fi
+        id: release
+        env:
+          VERSION: ${{ inputs.version }}
+          EVENT: ${{ github.event_name }}
+          PUSH_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" == "workflow_run" ]]; then
+            echo "Reading tag from tagname.txt artifact"
+            test -s tagname.txt
+            TAG=$(cat tagname.txt)
+          elif [[ "$EVENT" == "workflow_dispatch" ]]; then
+            TAG="$VERSION"
+          else
+            TAG="$PUSH_TAG"
+          fi
 
             if [[ -z "$TAG" ]]; then
               echo "ERROR: could not determine the release tag (event: $EVENT)" >&2
