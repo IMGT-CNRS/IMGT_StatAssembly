@@ -2,7 +2,10 @@
 [Desktop Entry]
 Name=IMGT_StatAssembly
 StartupWMClass=IMGT_StatAssembly
+Comment=IMGT/StatAssembly
 Exec=../binaries/IMGT_StatAssembly_linux_x64_86
-Icon=../images/logo_software.png
+Icon=/home/guilhem/statassembly/images/logo_software
 Type=Application
 Terminal=true
+MimeType=image/png;
+Categories=Science;Biology;

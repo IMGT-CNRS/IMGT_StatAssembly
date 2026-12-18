@@ -26,10 +26,15 @@
 //! ## AI
 //!
 //! AI (Mistral AI) was used for documentation and validated by author.
+
 #![warn(clippy::unwrap_used)]
 #![warn(clippy::expect_used)]
 #![warn(clippy::iter_over_hash_type)]
-use crate::identification::locusallposition;
+#![deny(clippy::infinite_loop)]
+#![deny(unused_crate_dependencies)]
+#![warn(clippy::invalid_regex)]
+use crate::bed::generatebed;
+use crate::identification::{locusallposition, sendresult};
 #[cfg(feature = "pdf")]
 use crate::pdf::generatepdf;
 #[cfg(feature = "pileup")]
@@ -38,7 +43,7 @@ use crate::pileup::commandlinepileup;
 //use crate::pileup::printpileup;
 use crate::r#struct::AcceptedStatus::Rejected;
 use bio::io::fasta;
-use bio_types::sequence::SequenceRead;
+use biobed::BedFile;
 use clap::Parser;
 use extended_htslib::faidx;
 use itertools::Itertools;
@@ -62,8 +67,8 @@ use strum::IntoEnumIterator;
 //use noodles_fasta::{self as fasta, record::Sequence};
 use crate::r#struct::*;
 use crate::submissions::{
-    GITHUBHOME, GITHUBVERSION, INVALIDCOVERAGE, NOTENOUGHMATCHREADS, REQUESTCLIENT,
-    SOFTCLIPTOOMUCH, SUSPICIOUSPOSITIONALERT, askforsubmission, checkifblastpresent,
+    GITHUBHOME, GITHUBVERSION, INVALIDCOVERAGE, NOTENOUGHMATCHREADS, RELEASELINK, REQUESTCLIENT,
+    SOFTCLIPTOOMUCH, SUSPICIOUSPOSITIONALERT, VQUESTLINK, askforsubmission, checkifblastpresent,
     generatelightbam, generatesequence, generatesplitsequence, genesblast, getprogressbarclassic,
     getprogressbarspin, positionfiltering,
 };
@@ -86,6 +91,7 @@ use std::{
     io::Write,
     path::PathBuf,
 };
+mod bed;
 mod identification;
 #[cfg(feature = "pdf")]
 mod pdf;
@@ -535,7 +541,7 @@ fn locusposparser(
 /// Generates or filters a BLAST gene list for the given loci.
 /// If no list is provided, it runs BLAST via `locusallposition`; otherwise it filters the existing list.
 fn generategenelist(
-    blastlist: &Option<Vec<Blastmatch>>,
+    blastlist: Option<&Vec<Blastmatch>>,
     speciesblast: &Species,
     locus: &[LocusInfos],
     args: &Args,
@@ -851,13 +857,13 @@ fn getmeancoveragelengthandphred(args: &Args) -> io::Result<Params> {
                             .iter()
                             .map(|a| <u8 as Into<u64>>::into(*a))
                             .sum::<u64>()
-                            / f.len().try_into().unwrap_or(1);
+                            / f.seq_len().try_into().unwrap_or(1);
                         let length = if f.mapq() == 0 {
                             0
                         } else {
                             u64::try_from(f.reference_end() - f.reference_start() + 1).unwrap_or(0)
                         };
-                        Some((1u64, f.len(), phred, length))
+                        Some((1u64, f.seq_len(), phred, length))
                     } else {
                         None
                     }
@@ -1153,6 +1159,7 @@ fn findanalyse(
     args: &mut Args,
     locus: &[LocusInfos],
     speciesblast: &Species,
+    _release: Option<String>,
 ) {
     if !blastpresent {
         eprintln!("To find the locus, BLAST must be present");
@@ -1162,21 +1169,43 @@ fn findanalyse(
         eprintln!("Error setting new locus result: {e}");
         return;
     };
+    let blastcheck = match blastcheck {
+        None => match generategenelist(None, speciesblast, locus, args) {
+            Err(e) => {
+                eprintln!("Cannot generate gene list. Error is {e}");
+                return;
+            }
+            Ok((a, _)) => a,
+        },
+        Some(a) => Some(a.clone()),
+    };
     if blastcheck.as_ref().is_none_or(|a| a.is_empty()) {
         eprintln!("Error setting gene list result. Empty list.");
         return;
     }
     if args.assembly.is_some() {
-        let v = match generategenelist(blastcheck, speciesblast, locus, args) {
+        let v = match generategenelist(blastcheck.as_ref(), speciesblast, locus, args) {
             Ok((Some(a), _)) => {
                 let mut genelist = getgeneinfos(&a);
-                printgenelist(&mut genelist, args, false).map(|_| ())
+                printgenelist(&mut genelist, args, false)
+                    .and_then(|_| {
+                        generatebed(&genelist).map_err(|e| io::Error::new(InvalidInput, e))
+                    })
+                    .and_then(|e| {
+                        let file = args.outdir.join("alleles.bed"); //Creating the BED file
+                        let mut writer = File::create(file)?;
+                        let mut file = BedFile::new();
+                        file.set_records(e);
+                        file.writeio(&mut writer)
+                            .map_err(|e| io::Error::new(InvalidInput, e))
+                    })
+                    .map(|_| ())
             }
             Ok((None, _)) => Ok(()),
             Err(a) => Err(a),
         };
         if let Err(e) = v {
-            eprintln!("Error setting gene list result: {e}");
+            eprintln!("Error setting gene list result or bed file: {e}");
             return;
         }
     }
@@ -1255,7 +1284,24 @@ fn getdrawingmaps<'a>(
 /// (read counting, graph generation, gene analysis, allele validation), and writes all outputs.
 fn main() -> ExitCode {
     let mut args = Args::parse();
-    if !args.noversioncheck {
+    match (
+        args.nointernet.as_ref(),
+        args.nointernet.as_ref().map_or(checkinternet(), |_| true),
+    ) {
+        (None, false) => {
+            eprintln!(
+                "{} requires internet connection in this configuration. Please activate internet or consider providing reference directory accessible here with --nointernet argument: {}.",
+                NAME.as_str(),
+                VQUESTLINK.as_str()
+            );
+            return ExitCode::FAILURE;
+        }
+        (Some(_), _) => {
+            eprintln!("No internet activated, program will continue with local provided data.");
+        }
+        _ => (),
+    };
+    if args.nointernet.is_none() && !args.noversioncheck {
         checknewversion();
     }
     if !args.lowmemory
@@ -1270,12 +1316,15 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     let firstinstant = Instant::now();
-    let speciesblast = match Species::new(&args.species) {
-        Ok(b) => b,
-        Err(e) => {
-            eprintln!("Species {} has failed: {e}", args.species);
-            return ExitCode::FAILURE;
-        }
+    let speciesblast = match args.nointernet.as_ref() {
+        Some(_) => Species::newunchecked(&args.species),
+        None => match Species::new(&args.species) {
+            Ok(a) => a,
+            Err(e) => {
+                eprintln!("Species {} has failed: {e}", args.species);
+                return ExitCode::FAILURE;
+            }
+        },
     };
     println!(
         "{} is {} (taxon: {}).",
@@ -1319,7 +1368,14 @@ fn main() -> ExitCode {
     }
     locus.sort_unstable();
     if args.command == Command::Find {
-        findanalyse(blastpresent, &blastcheck, &mut args, &locus, &speciesblast);
+        findanalyse(
+            blastpresent,
+            &blastcheck,
+            &mut args,
+            &locus,
+            &speciesblast,
+            releaseversion,
+        );
         endmessage(&firstinstant, &args);
         return ExitCode::SUCCESS;
     }
@@ -1530,7 +1586,7 @@ fn main() -> ExitCode {
                 //We have an assembly
                 if args.assembly.is_some() && blastpresent {
                     let data = match generategenelist(
-                        &blastcheck,
+                        blastcheck.as_ref(),
                         &speciesblast,
                         unmergelocus(oldlocus.to_vec()).as_slice(),
                         &args,
@@ -1640,11 +1696,30 @@ fn main() -> ExitCode {
     {
         eprintln!("{e}");
     }
+    if !locushashresult.is_empty() {
+        let val: Vec<GeneInfosFinish> = locushashresult
+            .values()
+            .flat_map(|b| b.iter().map(|a| a.geneinfo.clone()))
+            .collect_vec();
+        if let Err(e) = generatebed(&val)
+            .map_err(|d| io::Error::new(InvalidInput, d))
+            .and_then(|p| {
+                let file = args.outdir.join("alleles.bed");
+                let mut writer = File::create(file)?;
+                let mut file = BedFile::new();
+                file.set_records(p);
+                file.writeio(&mut writer)
+                    .map_err(|e| io::Error::new(InvalidInput, e))
+            })
+        {
+            eprintln!("{e}");
+        }
+    }
     #[cfg(feature = "pdf")]
     if let Err(e) = generatepdf(&locus, &locushashresult, &args.outdir) {
         eprintln!("{e}");
     }
-    if !args.nosubmit
+    if !args.nosubmit || args.nointernet.is_some()
     /* && locushashresult
     .iter()
     .any(|(_, f)| f.iter().any(|g| g.onlynewalleles())) */
@@ -1697,7 +1772,7 @@ fn locushash(
 /// Prints the final success message with the program name, version, elapsed time, and output path.
 fn endmessage(firstinstant: &Instant, args: &Args) {
     println!(
-        "{} (version {}) done sucessfully in {:.3} seconds. Output files are located in {}.",
+        "{} (version {}) done successfully in {:.3} seconds. Output files are located in {}.",
         NAME.as_str(),
         VERSION,
         firstinstant.elapsed().as_secs_f32(),
@@ -1813,11 +1888,11 @@ fn printvalidatedalleles<T>(
 where
     T: AsRef<str>,
 {
-    let path = args.outdir.join("allallelesblast.fasta");
+    let path = args.outdir.join("allallelesblast.csv");
     let mut writer = File::create(path)?;
     printvalidatedallelesraw(&mut writer, release.as_ref(), args, locushash)?;
     let locushash = filtervalidatedallelesrecreate(locushash);
-    let path = args.outdir.join("validatedalleles.fasta");
+    let path = args.outdir.join("validatedalleles.csv");
     let mut writer = File::create(path)?;
     printvalidatedallelesraw(&mut writer, release, args, &locushash)
 }
@@ -3087,12 +3162,16 @@ where
     //root.present().map_err(|_| Box::new(io::Error::new(io::ErrorKind::InvalidInput, "Unable to write result to file, please make sure 'plotters-doc-data' dir exists under current dir")))?;
     Ok(())
 }
+/// Check internet is present or warn the user
+fn checkinternet() -> bool {
+    sendresult(&REQUESTCLIENT, &RELEASELINK, true).is_ok()
+}
 /// Check if a new version of the software is available and warn the user
 pub(crate) fn checknewversion() {
     let r = match REQUESTCLIENT
         .get(GITHUBVERSION.to_string())
         .send()
-        .map(|a| a.json::<Vec<GitLabTag>>())
+        .map(|a| a.json::<Vec<GithubTag>>())
     {
         Ok(a) => a,
         Err(e) => {
@@ -3100,31 +3179,35 @@ pub(crate) fn checknewversion() {
             return;
         }
     };
-    let r = if let Ok(r) = r {
-        r
+    let mut r = if let Ok(r) = r {
+        //Get all tags and sort
+        r.into_iter()
+            .filter_map(|b| {
+                semver::Version::from_str(&b.r#ref.replace("refs/tags/v", "").to_string()).ok()
+            })
+            .collect::<Vec<semver::Version>>()
     } else {
         return;
     };
-    if let Some(a) = r.first() {
-        let version = &a.name;
-        let semver = semver::Version::from_str(&version.replace("v", "").to_string());
+    r.sort_unstable();
+    if let Some(semver) = r.last() {
         let actualversion = semver::Version::from_str(VERSION);
         match (semver, actualversion) {
-            (Ok(liveversion), Ok(actual))
+            (liveversion, Ok(actual))
                 if liveversion.gt(&actual) && liveversion.patch > actual.patch =>
             {
                 eprintln!(
-                    "A patch version of {} is available ({}). Please update when possible at {}.",
+                    "A patch version of {} is available ({}). Please update at {} when possible.",
                     NAME.as_str(),
-                    version,
+                    liveversion,
                     *GITHUBHOME
                 );
             }
-            (Ok(liveversion), Ok(actual)) if liveversion.gt(&actual) => {
+            (liveversion, Ok(actual)) if liveversion.gt(&actual) => {
                 eprintln!(
                     "Another version of {} is available ({}). Please update at {} when possible.",
                     NAME.as_str(),
-                    version,
+                    liveversion,
                     *GITHUBHOME
                 );
             }

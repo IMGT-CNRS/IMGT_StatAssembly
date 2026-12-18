@@ -65,9 +65,9 @@ where
 {
     thread::scope(|s| {
         let subjectbis = subject.as_ref().to_path_buf();
-        let _ = File::open(subject.as_ref())?; //Check subject can be opened
+        let _ = File::open(subject.as_ref())?; //Check subject can be opened and drop it directly
         let blast = s.spawn(move || {
-            let b = match blastcommand(referencepath, subjectbis.into(), Blastlevel::Normal) {
+            let b = match blastcommand(referencepath, subjectbis.into(), Blastlevel::default()) {
                 Ok(b) => b,
                 Err(e) => {
                     return Err(io::Error::new(ErrorKind::InvalidData, e));
@@ -222,19 +222,47 @@ pub(crate) fn locusallposition(
         .assembly
         .as_ref()
         .ok_or(io::Error::new(InvalidFilename, "No assembly given"))?;
-    let infos = if args.nobornes {
+    let infos = if args.nobornes || args.nointernet.is_some() {
         None
     } else {
         downloadbornes(args)
     };
     let (bornespath, referencepath, releaseversion) = match (
         infos,
-        downloadref(true, args.cachebypass, &None).map(|(mut a, b)| {
-            (
-                speciesandorphonfiltering(&mut a, None, b.clone(), species, true, args.cachebypass),
-                b,
+        args.nointernet
+            .as_ref()
+            .map_or_else(
+                || downloadref(true, args.cachebypass, &None),
+                |e| {
+                    let file = Filecrea::createfrompath(e);
+                    let value = file.getfile().is_ok_and(|f| {
+                        let buffer = BufReader::new(&f);
+                        let fasta = fasta::Reader::from_bufread(buffer);
+                        let count = fasta.records().count() > 0;
+                        let buffer = BufReader::new(f);
+                        let fasta = fasta::Reader::from_bufread(buffer);
+                        count && fasta.records().all(|p| p.is_ok_and(|p| p.check().is_ok()))
+                    });
+                    if value {
+                        Some((Filecrea::createfrompath(e), "Unknown".to_string()))
+                    } else {
+                        None
+                    }
+                },
             )
-        }),
+            .map(|(mut a, b)| {
+                (
+                    speciesandorphonfiltering(
+                        &mut a,
+                        None,
+                        b.clone(),
+                        species,
+                        true,
+                        args.cachebypass,
+                    ),
+                    b,
+                )
+            }),
     ) {
         (Some(a), Some((b, c))) => (Some(a), b?, c),
         (None, Some((b, c))) if args.nobornes => (None, b?, c),
@@ -249,7 +277,7 @@ pub(crate) fn locusallposition(
         _ => {
             return Err(io::Error::new(
                 ErrorKind::InvalidData,
-                "Reference from IMGT cannot be downloaded",
+                "Reference from IMGT cannot be downloaded or the file provided is invalid IMGT fasta file.",
             ));
         }
     };
@@ -285,7 +313,8 @@ pub(crate) fn locusallposition(
         });
     }
     //Filter by locus
-    retainbestmatch(&mut blast);
+    blast.sort_unstable();
+    //retainbestmatch(&mut blast);
     blast.shrink_to_fit();
     blast.iter_mut().for_each(|p| {
         if p.sstart > p.send {
@@ -305,15 +334,15 @@ pub(crate) fn locusallposition(
     });
     let mut statusvec: BTreeMap<(String, usize, usize), Blast> = BTreeMap::new();
     for elem in blast.into_iter() {
-        if let Some((k, b)) = statusvec.iter().find(|((s, r1, r2), b)| {
+        if let Some((_, b)) = statusvec.iter_mut().find(|((s, r1, r2), b)| {
             b != &&elem
-                && s.as_str() == elem.sseqid.as_str()
-                && checkoverlap(&(*r1..=*r2), &(elem.sstart..=elem.send))
+                && s.as_str().eq_ignore_ascii_case(elem.sseqid.as_str())
+                && checkoverlap(&(*r1..=*r2), &elem.getposrange())
         }) {
-            let scoreactual = b.length / b.qlen * b.pident.powi(2) as usize;
-            let newscore = elem.length / elem.qlen * elem.pident.powi(2) as usize;
+            let scoreactual = b.length * b.pident.powi(2) as usize / b.qlen;
+            let newscore = elem.length * elem.pident.powi(2) as usize / elem.qlen;
             if newscore > scoreactual {
-                statusvec.insert(k.clone(), elem); //Erase all value
+                *b = elem; //Erase all value
             }
         } else {
             statusvec.insert((elem.sseqid.clone(), elem.sstart, elem.send), elem);
@@ -352,14 +381,18 @@ pub(crate) fn locusallposition(
     };
     range.map(|f| (f, data, releaseversion))
 }
-/// Keeps only BLAST hits covering more than 80% of the query with at least 75% identity.
+/// Keeps only BLAST hits covering a good amount.
 pub(crate) fn retainbestmatch(blast: &mut Vec<Blast>) {
-    blast.retain(|f| f.length * 100 / f.qlen > 80 && f.pident >= 75.0);
+    blast.retain(|f| match f.length {
+        0..=30 => f.length * 100 / f.qlen > 85 && f.pident >= 80.0,
+        31..=100 => f.length * 100 / f.qlen > 75 && f.pident >= 75.0,
+        _ => f.length * 100 / f.qlen > 70 && f.pident >= 70.0,
+    });
 }
 /// Downloads the IMGT bornes FASTA (gzipped) into the temp dir, using a 7-day cache unless bypassed.
 pub(crate) fn downloadbornes(args: &Args) -> Option<Filecrea> {
     println!("Downloading bornes sequence from IMGT");
-    let tempfile = match fileforce(
+    let mut tempfile = match fileforce(
         Path::join(&env::temp_dir(), "bornes.fasta"),
         args.cachebypass,
     ) {
@@ -369,22 +402,29 @@ pub(crate) fn downloadbornes(args: &Args) -> Option<Filecrea> {
             return None;
         }
     };
-    if tempfile.istemp() || !tempfile.getpath().is_file() {
+    if fileneedredownload(&tempfile) {
         println!("Downloading IMGT bornes, please wait...");
         let rawfile = tempfile.setfile();
         match sendresultcompressed(&REQUESTCLIENT, BORNESLINK.as_str(), false) {
-            Ok(e) => match rawfile.map(|mut f| f.write_all(e.as_bytes())) {
+            Ok(e) if !e.trim().is_empty() => match rawfile.map(|mut f| f.write_all(e.as_bytes())) {
                 Ok(Ok(_)) => {
                     println!("Success.");
                     Some(tempfile)
                 }
                 _ => {
                     eprintln!("Cannot write bornes in sequence.");
+                    tempfile.flagtodelete();
                     None
                 }
             },
+            Ok(_) => {
+                eprintln!("IMGT bornes data retrieval failed because no bytes were found.");
+                tempfile.flagtodelete();
+                None
+            }
             Err(e) => {
-                println!("IMGT bornes data retrieval failed because: {e}.");
+                eprintln!("IMGT bornes data retrieval failed because: {e}.");
+                tempfile.flagtodelete();
                 None
             }
         }
@@ -404,7 +444,7 @@ pub(crate) fn downloadmotifs(args: &Args) -> Option<Filecrea> {
             return None;
         }
     };
-    if file.istemp() || !fileincache(file.getpath()) {
+    if fileneedredownload(&file) || !fileincache(file.getpath()) {
         println!("Downloading IMGT motifs, please wait...");
         match sendresultcompressed(&REQUESTCLIENT, MOTIFLINK.as_str(), false) {
             Ok(e) => {
@@ -609,8 +649,12 @@ pub(crate) fn find_global_best_range(
         };
         let hasbornes = bornesscript(bornes.clone(), loc, &mut bornestoprint);
         let split = blast.iter().into_group_map_by(|f| &f.complement);
-        let complement = split.get(&Strand::Minus).map_or(0, |s| s.len())
-            > split.get(&Strand::Plus).map_or(0, |s| s.len());
+        let complement = split
+            .get(&Strand::Minus)
+            .map_or(0, |s| s.iter().filter(|a| a.isacgene()).count())
+            > split
+                .get(&Strand::Plus)
+                .map_or(0, |s| s.iter().filter(|a| a.isacgene()).count());
         (subject, complement, min, max, hasbornes)
     };
     for ((loci, subject, _), (blast, bornes)) in real {
@@ -626,7 +670,7 @@ pub(crate) fn find_global_best_range(
         }
         groups
             .entry(secondhap.clone())
-            .or_insert_with_key(|key| insertion(&blast, &bornes, subject, key));
+            .or_insert_with_key(|key| insertion(&blast, &bornes, subject.to_string(), key));
     }
     let mut loc: Vec<LocusInfos> = groups
         .into_iter()
@@ -713,6 +757,9 @@ pub(crate) fn sendresult(
             }
         }
         Err(e) if e.is_timeout() => Err(format!("Error getting URL (timeout): {e}").to_string()),
+        Err(e) if e.is_connect() => {
+            Err(format!("Error getting URL (internet down?): {e}").to_string())
+        }
         Err(e) => Err(format!("Error getting URL: {e}").to_string()),
     }
 }
@@ -783,6 +830,9 @@ pub(crate) fn sendresultcompressed(
             }
         }
         Err(e) if e.is_timeout() => Err(format!("Error getting URL (timeout): {e}").to_string()),
+        Err(e) if e.is_connect() => {
+            Err(format!("Error getting URL (internet down?): {e}").to_string())
+        }
         Err(e) => Err(format!("Error getting URL: {e}").to_string()),
     }
 }
@@ -793,6 +843,15 @@ pub(crate) fn fileforce<T: AsRef<Path>>(path: T, force: bool) -> io::Result<File
     } else {
         Ok(Filecrea::createfrompath(path.as_ref()))
     }
+}
+/// Check file was downloaded correctly
+fn fileneedredownload(tempfile: &Filecrea) -> bool {
+    !tempfile.getpath().is_file()
+        || tempfile.istemp()
+        || tempfile.getfile().ok().is_none_or(|mut b| {
+            let mut buf = [0; 1]; //Could not read at least 1 byte
+            b.read_exact(&mut buf).is_err()
+        })
 }
 /// Downloads the IMGT/GENE-DB reference FASTA for the requested (or latest) release, using a cache unless bypassed.
 pub(crate) fn downloadref(
@@ -819,7 +878,7 @@ pub(crate) fn downloadref(
         ));
     };
     println!("Release version is {}", releaseversion);
-    let tempfile = match fileforce(
+    let mut tempfile = match fileforce(
         Path::join(&env::temp_dir(), format!("refseq{}.fasta", releaseversion)),
         force,
     ) {
@@ -829,13 +888,13 @@ pub(crate) fn downloadref(
             return None;
         }
     };
-    if !tempfile.getpath().is_file() || tempfile.istemp() {
+    if fileneedredownload(&tempfile) {
         println!(
             "Downloading IMGT/GENE-DB release {}, please wait...",
             releaseversion
         );
         match sendresult(&REQUESTCLIENT, VQUESTLINK.as_str(), false) {
-            Ok(e) => {
+            Ok(e) if !e.trim().is_empty() => {
                 match tempfile.setfile().map(|mut f| f.write_all(e.as_bytes())) {
                     Ok(Ok(_)) => (),
                     Err(e) | Ok(Err(e)) => {
@@ -845,8 +904,14 @@ pub(crate) fn downloadref(
                 }
                 println!("Success.")
             }
+            Ok(_) => {
+                println!("IMGT/GENE-DB data retrieval failed because no data was extracted.");
+                tempfile.flagtodelete();
+                return None;
+            }
             Err(e) => {
                 println!("IMGT/GENE-DB data retrieval failed because: {e}.");
+                tempfile.flagtodelete();
                 return None;
             }
         }

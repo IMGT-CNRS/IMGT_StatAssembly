@@ -24,7 +24,7 @@
 #![deny(clippy::expect_used)]
 use crate::identification::{downloadmotifs, downloadref, fileforce, retainbestmatch};
 use crate::r#struct::{
-    Args, Blast, Blastcalc, Blastlevel, Blastmatch, Filecrea, GeneInfos, Genehit, GenesList, Locus,
+    Args, Blast, Blastcalc, Blastlevel, Blastmatch, Filecrea, GeneInfos, Genehit, Locus,
     LocusInfos, Name, Newfasta, Position, Positionstrand, ProgressReader, Seqresult, Species,
     Strand, safestring,
 };
@@ -42,13 +42,14 @@ use indicatif::ProgressBar;
 use itertools::Itertools;
 use lazy_static::lazy_static;
 use quick_xml::events::Event;
+use regex::Regex;
 use reqwest::blocking::multipart;
 use reqwest::{StatusCode, tls};
 use std::cmp::{Ordering, max, min};
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::io::ErrorKind::InvalidData;
-use std::io::{BufWriter, IsTerminal, Seek, Write};
+use std::io::{BufWriter, Seek, Write};
 use std::num::NonZero;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -130,8 +131,8 @@ lazy_static! {
         WEBSERVER.as_str(),
           "/download/GENE-DB/IMGTGENEDB-ReferenceSequences.fasta-nt-WithoutGaps-F+ORF+allP"
     );
-    pub static ref GITHUBVERSION: String = "https://src.koda.cnrs.fr/api/v4/projects/imgt-igh%2Fstatassembly/repository/tags".to_string();
-    pub static ref GITHUBHOME: String = "https://src.koda.cnrs.fr/imgt-igh/statassembly".to_string();
+    pub static ref GITHUBVERSION: String = "https://api.github.com/repos/IMGT-CNRS/IMGT_StatAssembly/git/matching-refs/tags".to_string();
+    pub static ref GITHUBHOME: String = "https://github.com/IMGT-CNRS/IMGT_StatAssembly".to_string();
     pub static ref SUBMISSIONLINK: String = format!(
         "{}{}",
         WEBSERVER.as_str(),
@@ -147,9 +148,10 @@ pub(crate) fn readfromterminal(
     force: bool,
 ) -> Option<bool> {
     let io = io::stdin();
-    if !io.is_terminal() {
+    /* if !io.is_terminal() {
+        eprintln!("Not a terminal.");
         return Some(false);
-    }
+    } */
     let mut data = String::new();
     loop {
         data.clear();
@@ -194,31 +196,47 @@ where
         .nth(3)
         .map(|f| f.to_string())
 }
-/// Parses the 5th pipe-separated field of a BLAST header into start/end positions and strand.
+/// Parses label of a BLAST header
+pub(crate) fn getlabelfromblast(text: &str) -> Option<String> {
+    text.to_ascii_uppercase()
+        .split("|")
+        .nth(4)
+        .map(|a| a.to_string())
+}
+/// Parses the position field of a BLAST header into start/end positions and strand.
 pub(crate) fn getpositionfromblast(text: &str) -> Option<(Position, Position, Strand)> {
-    text.to_ascii_uppercase().split("|").nth(4).and_then(|p| {
-        let p = p.replace("/", "..");
-        let mut split = p.splitn(3, "..");
-        match (
-            split.next().map(|p| p.parse::<u64>()),
-            split.next().map(|p| p.parse::<u64>()),
-            split.next().map(|a| a.trim()),
-        ) {
-            (Some(Ok(a)), Some(Ok(b)), c) => {
-                let complement = c.is_some_and(|f| !f.is_empty());
-                Some((
-                    Position::newfromoposition(a),
-                    Position::newfromoposition(b),
-                    if complement {
-                        Strand::Minus
-                    } else {
-                        Strand::Plus
-                    },
-                ))
-            }
-            _ => None,
+    let data = text
+        .to_ascii_uppercase()
+        .split("|")
+        .skip(4)
+        .fold(String::new(), |mut acc, f| {
+            acc.push_str(&format!("{}|", f));
+            acc
+        });
+    let data = data.replace("/", "..");
+    let regexp = Regex::new(r"\|([0-9]+)..([0-9]+)(.*)\|")
+        .unwrap_or_else(|_| unreachable!("Regexp should be fine"));
+    let split = regexp.captures(&data)?;
+    match (
+        split.get(1).map(|p| p.as_str().parse::<u64>()),
+        split.get(2).map(|p| p.as_str().parse::<i64>()),
+        split.get(3).map(|a| a.as_str().trim()),
+    ) {
+        (Some(Ok(a)), Some(Ok(b)), c) => {
+            let complement = c.is_some_and(|f| !f.is_empty());
+            let (first, allcomplement) = (b.unsigned_abs(), b.is_negative());
+            Some((
+                Position::newfromoposition(a),
+                Position::newfromoposition(first),
+                if complement || allcomplement {
+                    Strand::Minus
+                } else {
+                    Strand::Plus
+                },
+            ))
         }
-    })
+        _ => None,
+    }
 }
 /// Removes all ASCII whitespace from the string in place.
 pub(crate) fn removeallspaces(text: &mut String) {
@@ -226,7 +244,13 @@ pub(crate) fn removeallspaces(text: &mut String) {
 }
 #[must_use]
 /// Filters FASTA records by species or gene name, either keeping or removing the matches.
-pub(crate) fn fastafilter(text: &str, find: &str, present: bool, species: bool) -> String {
+pub(crate) fn fastafilter(
+    text: &str,
+    find: &str,
+    present: bool,
+    species: bool,
+    locus: Option<&Locus>,
+) -> String {
     let buffer = BufReader::new(text.as_bytes());
     let parser = fasta::Reader::new(buffer);
     let mut lines: Vec<String> = Vec::with_capacity(text.lines().count());
@@ -253,10 +277,11 @@ pub(crate) fn fastafilter(text: &str, find: &str, present: bool, species: bool) 
                     (true, false) => result.gene.contains(&find),
                 }
             }
-            Err(_e) => {
-                //eprintln!("Error parsing line: {}. Error is {e}", val);
+            Err(e) if locus.as_ref().is_none_or(|f| checklocus(&record, f)) => {
+                eprintln!("Error parsing line: {}. Error is {e}", val);
                 false
             }
+            Err(_) => false,
         };
         if keep {
             lines.push(record.to_string());
@@ -275,7 +300,7 @@ pub(crate) fn fastafilter(text: &str, find: &str, present: bool, species: bool) 
 pub(crate) fn checkoverlap(a: &RangeInclusive<usize>, b: &RangeInclusive<usize>) -> bool {
     max(a.start(), b.start()) <= min(a.end(), b.end())
 }
-/// Returns true if the file exists and was accessed within the last 7 days.
+/// Returns true if the file exists and was created within the last 7 days.
 pub(crate) fn fileincache<T>(tempfile: T) -> bool
 where
     T: AsRef<Path>,
@@ -287,10 +312,12 @@ where
         .as_ref()
         .metadata()
         .and_then(|p| {
-            p.accessed()
-                .map(|p| p.elapsed().map(|p| p < Duration::new(3600 * 24 * 7, 0)))
+            p.created().map(|p| {
+                p.elapsed()
+                    .is_ok_and(|p| p < Duration::new(3600 * 24 * 7, 0))
+            })
         })
-        .is_ok_and(|f| f.unwrap_or_default())
+        .is_ok_and(|f| f) //Check f is true meaning the file was created in the last 7 days. Ok(false) must return false
 }
 /// Checks that the `blastn` executable is available in PATH and runs successfully.
 pub(crate) fn checkifblastpresent() -> bool {
@@ -392,12 +419,12 @@ pub(crate) fn speciesandorphonfiltering(
     );
     let mut file = String::new();
     tempfile.getfile()?.read_to_string(&mut file)?;
-    let info = fastafilter(&file, species.getname(), true, true);
+    let info = fastafilter(&file, species.getname(), true, true, locus);
     let (info, file) = if orphonfilter {
         println!("Orphon filtering");
         (
-            fastafilter(&info, "/OR", false, false).replace(" ", "_"),
-            fastafilter(&file, "/OR", false, false).replace(" ", "_"),
+            fastafilter(&info, "/OR", false, false, locus).replace(" ", "_"),
+            fastafilter(&file, "/OR", false, false, locus).replace(" ", "_"),
         )
     } else {
         (info, file)
@@ -457,15 +484,17 @@ pub(crate) fn speciesandorphonfiltering(
         let records = read
             .records()
             .filter_map(Result::ok)
-            .filter(|a| a.check().is_ok())
+            .filter(|a| {
+                if a.check().is_ok() {
+                    true
+                } else {
+                    eprintln!("{} contains invalid characters. Skipped", a.id());
+                    false
+                }
+            })
             .filter(|p| checklocus(p, l));
         let seq = records.fold(String::new(), |mut acc, f| {
-            acc.push_str(&format!(
-                ">{} {}\n{}\n",
-                f.id(),
-                f.desc().unwrap_or_default(),
-                String::from_utf8_lossy(f.seq())
-            ));
+            acc.push_str(&format!("{}", f));
             acc
         });
         seq.trim().to_string()
@@ -605,7 +634,14 @@ pub(crate) fn matchmotif(
     locus: Option<&Locus>,
 ) -> io::Result<Vec<Blastmatch>> {
     let reference = match downloadmotifs(args).map(|mut a| {
-        speciesandorphonfiltering(&mut a, locus, "motifs".to_string(), species, false, false)
+        speciesandorphonfiltering(
+            &mut a,
+            locus,
+            "motifs".to_string(),
+            species,
+            false,
+            args.cachebypass,
+        )
     }) {
         Some(a) => a?,
         None => {
@@ -618,7 +654,7 @@ pub(crate) fn matchmotif(
     let mut blast: Vec<Blast> = match blastcommand(
         reference,
         subject.to_path_buf().into(),
-        Blastlevel::default(),
+        Blastlevel::Megablast,
     ) {
         Ok(b) => b,
         Err(e) => {
@@ -628,7 +664,7 @@ pub(crate) fn matchmotif(
     .into_iter()
     .collect();
     //Filter by locus
-    retainbestmatch(&mut blast);
+    //retainbestmatch(&mut blast);
     if let Some(a) = locus {
         locusfiltering(a, &mut blast);
     }
@@ -702,7 +738,7 @@ pub(crate) fn genesblast(
     .into_iter()
     .collect();
     //Filter by locus
-    retainbestmatch(&mut blast);
+    //retainbestmatch(&mut blast);
     locusfiltering(locus, &mut blast);
     blast.iter_mut().for_each(|p| {
         if p.sstart > p.send {
@@ -755,19 +791,20 @@ pub(crate) fn locuspos(
 pub(crate) fn filter_new_alleles<'a, T>(
     data: &'a [Genehit],
     motifs: &'a [T],
-) -> impl Iterator<Item = &'a Genehit>
+) -> impl Iterator<Item = (&'a T, &'a Genehit)>
 where
     T: Blastcalc + Debug,
 {
     data.iter()
         .filter(|p| p.getstatus().getstatus().isvalid())
-        .filter(move |f| {
-            f.gethit().is_some_and(|f| {
-                motifs.iter().any(|p| {
+        .filter_map(move |raw| {
+            raw.gethit().and_then(|f| {
+                let r = motifs.iter().find(|p| {
                     checkoverlap(&p.getposrange(), &f.getposrange())
                         && p.getposrange() != f.getposrange()
                         && p.getposrange().count() > f.getposrange().count()
-                })
+                })?;
+                Some((r, raw))
             })
         })
 }
@@ -853,16 +890,17 @@ where
             "-max_target_seqs",
             blastlevel.as_max_matches().to_string().as_str(),
             "-max_hsps",
-            blastlevel.as_max_matches().to_string().as_str(),
+            blastlevel.as_hsps().to_string().as_str(),
             "-outfmt",
             "6 qseqid sseqid qstart qend sstart send qlen length pident gaps sseq",
         ])
         .spawn()?;
-    println!("Launching {} against {}", reference, subject);
-    println!(
+    let bar = getprogressbarspinundefined()?;
+    bar.set_message(format!(
         "External BLAST has been launched with id {}. Please wait.",
         command.id()
-    );
+    ));
+    bar.enable_steady_tick(Duration::from_millis(800));
     let threadoutput = thread::spawn(move || {
         let mut time = 0;
         while time < TIMEOUT_IN_MN.saturating_mul(60) {
@@ -880,18 +918,21 @@ where
     {
         match threadoutput {
             Err(e) => {
+                bar.abandon();
                 return Err(io::Error::new(
                     ErrorKind::BrokenPipe,
                     format!("BLAST has failed. Error is {}", e),
                 ));
             }
             Ok(None) => {
+                bar.abandon();
                 return Err(io::Error::new(
                     ErrorKind::ConnectionAborted,
                     "BLAST has timeout. Please retry later.".to_string(),
                 ));
             }
             Ok(Some(b)) if !b.status.success() => {
+                bar.abandon();
                 return Err(io::Error::new(
                     ErrorKind::BrokenPipe,
                     format!(
@@ -902,7 +943,7 @@ where
                 ));
             }
             Ok(Some(_)) => {
-                println!("BLAST has been done. Parsing.");
+                bar.finish_with_message("BLAST has been done. Parsing.");
                 let file = output.getfile()?;
                 let reader = BufReader::new(file);
                 let mut csv = csv::ReaderBuilder::new()
@@ -923,7 +964,11 @@ where
                         continue;
                         //return Err(io::Error::new(ErrorKind::InvalidData, r.to_string()));
                     }
+                    if result.len().is_multiple_of(100) {
+                        retainbestmatch(&mut result); //Already reduce size of BLAST match
+                    }
                 }
+                retainbestmatch(&mut result);
             }
         };
     };
@@ -1112,8 +1157,7 @@ pub(crate) fn submit(
     c: &[Genehit],
     realspecies: &Species,
 ) -> Result<(), String> {
-    let dir = env::temp_dir();
-    let dirtemp = match TempDir::new_in(dir) {
+    let dirtemp = match TempDir::new() {
         Err(e) => return Err(format!("Cannot create archive directory, error is {e}")),
         Ok(p) => p,
     };
@@ -1132,7 +1176,7 @@ pub(crate) fn submit(
     motifs.iter_mut().for_each(|p| {
         if let Some(find) = locus
             .iter()
-            .find(|k| format!("{}:{}", k.getlocus(), k.getcontig()) == p.sseqid)
+            .find(|k| k.getcontig().eq_ignore_ascii_case(&p.sseqid))
             && let Some((newstart, newend, newcomplement)) = find.positioninlocus(
                 &Position::newfromoposition(p.sstart.try_into().unwrap_or_default()),
                 &Position::newfromoposition(p.send.try_into().unwrap_or_default()),
@@ -1144,13 +1188,14 @@ pub(crate) fn submit(
             p.complement = newcomplement;
         }
     });
-
     let mut c = c.to_vec();
     c.iter_mut().for_each(|hit| {
-        let db = hit.clone();
-        let chromo = db.getgeneinfo().getchromosome();
         if let Some(p) = hit.hit.as_mut()
-            && let Some(find) = locus.iter().find(|fi| fi.getcontig() == chromo)
+            && let Some(find) = locus.iter().find(|fi| {
+                *fi.getcontig()
+                    == Name::from_str(&p.sseqid)
+                        .map_or(p.sseqid.to_string(), |p| p.numacc.unwrap_or_default())
+            })
             && let Some((start, end, complement)) = p.getpositionfromsubject()
             && let Some((newstart, newend, newcomplement)) = find.locusinposition(
                 &start,
@@ -1161,21 +1206,23 @@ pub(crate) fn submit(
                 &p.complement,
             )
         {
+            //TODO: Alter positions
             p.sstart = newstart.getobasedpos().try_into().unwrap_or_default();
             p.send = newend.getobasedpos().try_into().unwrap_or_default();
             p.qseqid = Name::new(
                 Some("GENE".to_string()),
                 p.getallelename().to_string(),
                 realspecies.to_string(),
-                None,
+                p.getlabelfromsubject(),
                 start,
                 end,
-                complement,
+                complement.clone(),
             );
             p.complement = newcomplement;
         }
     });
-    let mut matche = csv::WriterBuilder::new()
+    motifs.sort_unstable();
+    /* let mut matche = csv::WriterBuilder::new()
         .comment(Some(b'#'))
         .delimiter(b'\t')
         .from_path(dir.join("motifs.txt"))
@@ -1192,11 +1239,13 @@ pub(crate) fn submit(
     for matches in c.iter().filter_map(|p| p.gethit()) {
         let _ = matche.serialize(matches);
     }
-    let _ = matche.flush();
+    let _ = matche.flush(); */
     let file = dir.join("newpotentialalleles.fasta");
-    let sequence = filter_new_alleles(&c, &motifs).fold(String::new(), |mut acc, f| {
+    let sequence = filter_new_alleles(&c, &motifs).fold(String::new(), |mut acc, (matchs, f)| {
         if let Some(f) = f.gethit() {
-            let f: &dyn Blastcalc = f;
+            let mut new = f.clone();
+            new.sseqid = matchs.qseqid.to_string();
+            let f: &dyn Blastcalc = &new.clone();
             let f: &dyn Seqresult = &Newfasta::from(f);
             acc.push_str(&format!("\n{}", f));
         }
@@ -1209,15 +1258,15 @@ pub(crate) fn submit(
         eprintln!("An error has occured while priting sequence: {e}.");
         return Ok(());
     }
-    if sequence.trim().is_empty() && args.mytoken.is_none() && !asknonewalleles() {
-        println!("Exiting");
-        return Ok(());
-    }
     let link = Path::join(&args.outdir, "submission");
     #[cfg(target_family = "unix")]
     let _ = std::os::unix::fs::symlink(dirtemp.path(), &link);
     #[cfg(target_family = "windows")]
     let _ = std::os::windows::fs::symlink_dir(dirtemp.path(), &link);
+    if sequence.trim().is_empty() && args.mytoken.is_none() && !asknonewalleles() {
+        println!("Exiting");
+        return Ok(());
+    }
     if !args.nosubmit {
         let result = match &args.mytoken {
             Some(_) => Ok(()),
@@ -1260,7 +1309,6 @@ pub(crate) fn askforsubmission(
                 io::ErrorKind::NetworkUnreachable,
                 "IMGT does not currently support automatic submissions.".to_string(),
             )); */
-
             return Ok(());
         }
         Ok(p) => {
@@ -1357,7 +1405,7 @@ pub(crate) fn generatesequenceraw(
                 })
                 .unwrap_or("Sequence is unavailable".to_string());
             fastawriter.write(
-                &list.getcontig().to_string(),
+                &format!("{}:{}", list.getlocus(), list.getcontig()),
                 Some(&format!(
                     "{}:{}-{}/{}",
                     list.getlocushaplo(),
@@ -1517,11 +1565,7 @@ where
             for mut read in bam.rc_records().filter_map(Result::ok) {
                 if let Some(makeread) = Rc::get_mut(&mut read) {
                     //Alter CS tag to short version and remove MD tag (later version)
-                    if semver::Version::parse(VERSION)
-                        .is_ok_and(|f| f >= semver::Version::new(2, 1, 0))
-                    {
-                        let _ = makeread.remove_aux(b"MD");
-                    }
+                    let _ = makeread.remove_aux(b"MD");
                     if let Ok(cg) = makeread.getorgeneratecsblock(false) {
                         let _ = makeread.updateorsetcstag(&cg.cs);
                     }
@@ -1612,13 +1656,13 @@ pub(crate) fn preparesubmission(path: &Path, species: &Species, args: &Args) -> 
                     eprintln!("Exiting");
                     return false;
                 }
-                (Ok(_), v) if v == "e" => {
+                (Ok(_), v) if v.trim().len() <= 2 => {
                     eprintln!("Exiting");
                     return false;
                 }
                 (Ok(_), v) if v.chars().all(|f| f.is_ascii_hexdigit()) && v.len() == 10 => break v,
                 (Ok(_), _) => {
-                    eprintln!("Token is 10 hexadecimal characters, please retry.");
+                    eprintln!("Token must be 10 hexadecimal characters, please retry.");
                 }
             };
         }
@@ -1647,6 +1691,24 @@ pub(crate) fn getprogressbarspin() -> io::Result<ProgressBar> {
     pb.set_style(
         indicatif::ProgressStyle::default_spinner()
             .template("{spinner:.green} [{elapsed_precise}] {pos}")
+            .map_err(|b| {
+                io::Error::new(
+                    ErrorKind::InvalidData,
+                    format!("issue with progress bar: {b}"),
+                )
+            })?,
+        //.progress_chars("#>-"),
+    );
+    Ok(pb)
+}
+/// Returns a spinner progress bar for indeterminate work but no value.
+pub(crate) fn getprogressbarspinundefined() -> io::Result<ProgressBar> {
+    let pb = ProgressBar::new_spinner();
+    pb.enable_steady_tick(Duration::from_millis(400));
+    pb.set_style(
+        indicatif::ProgressStyle::default_spinner()
+            .tick_strings(&[".", "..", "...", " ..", "  .", "   ", "F"])
+            .template("{spinner:4.green} [{elapsed_precise}] {msg}")
             .map_err(|b| {
                 io::Error::new(
                     ErrorKind::InvalidData,

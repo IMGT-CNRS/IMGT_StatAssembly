@@ -21,7 +21,8 @@
 //!
 
 use crate::submissions::{
-    REQUESTCLIENT, getchromosomefromblast, getpositionfromblast, getspeciesfromncbi,
+    REQUESTCLIENT, getchromosomefromblast, getlabelfromblast, getpositionfromblast,
+    getspeciesfromncbi,
 };
 use crate::{
     ALERTPERC, DELIMITERFASTA, MATCHREADS, MIN_PHREDSCORE, MIN_READLENGTH, SOFTCLIPRATIO,
@@ -181,6 +182,9 @@ pub(crate) struct Args {
     /// Do one analysis after the other; if low memory
     #[arg(long)]
     pub(crate) lowmemory: bool,
+    /// No internet, providing the release for genes
+    #[arg(long, short = 'N')]
+    pub(crate) nointernet: Option<PathBuf>,
 }
 /// Set position and strand
 pub(crate) trait Positionstrand {
@@ -356,14 +360,33 @@ impl Filecrea {
         self.delete = true;
     }
     #[allow(unused)]
-    /// Does not work for temp files
+    /// Does not work for temp files (panicking)
     pub(crate) fn keep(&mut self) {
+        if self.istemp() {
+            unimplemented!("Temp files cannot be kept.");
+        }
         self.delete = false;
+    }
+    #[allow(unused)]
+    /// NOOP for permanent files
+    pub(crate) fn keeptemp(mut self) -> io::Result<Self> {
+        if self.istemp() {
+            let path = self.getpath().to_path_buf();
+            let file = std::mem::replace(&mut self.file, Filechoice::Plain(path));
+            let filechoice = if let Filechoice::Temp(a) = file {
+                a
+            } else {
+                unreachable!("Is a temp file")
+            };
+            filechoice.keep()?;
+            Ok(self)
+        } else {
+            Ok(self)
+        }
     }
     #[allow(unused)]
     /// Converts a temporary file into a permanent file at the same path.
     pub(crate) fn transformtempintofile(mut self) -> Option<Self> {
-        // Replace file by something else so it can dropped
         let file = std::mem::replace(&mut self.file, Filechoice::Temp(NamedTempFile::new().ok()?));
         if let Filechoice::Temp(e) = file {
             Some(Self::createfrompath(e.keep().ok()?.1))
@@ -446,10 +469,10 @@ impl From<Filecrea> for PathBuf {
         value.getpath().to_path_buf()
     }
 }
-/// Name of the gitlabtag (need for parsing)
+/// Name of the githubtag (need for parsing)
 #[derive(Debug, Deserialize)]
-pub(crate) struct GitLabTag {
-    pub(crate) name: String,
+pub(crate) struct GithubTag {
+    pub(crate) r#ref: String,
 }
 #[derive(Default, Debug, Clone, PartialEq, Eq, ValueEnum)]
 pub(crate) enum Command {
@@ -591,7 +614,6 @@ where
 /// Level of BLAST allowed by BLAST
 #[derive(Clone, Debug, PartialEq, PartialOrd, Ord, Default, Eq, Hash)]
 pub(crate) enum Blastlevel {
-    #[allow(unused)]
     Megablast,
     #[default]
     Normal,
@@ -611,8 +633,16 @@ impl Blastlevel {
     pub(crate) fn as_max_matches(&self) -> usize {
         match self {
             Blastlevel::Megablast => 2,
-            Blastlevel::Normal => 15,
+            Blastlevel::Normal => 25,
             Blastlevel::Minimum => 40,
+        }
+    }
+    /// Number of matches
+    pub(crate) fn as_hsps(&self) -> usize {
+        match self {
+            Blastlevel::Megablast => 5,
+            Blastlevel::Normal => 40,
+            Blastlevel::Minimum => 60,
         }
     }
 }
@@ -1518,6 +1548,26 @@ pub(crate) struct Blast {
     #[serde(skip_deserializing)]
     pub(crate) status: Status,
 }
+impl PartialOrd for Blast {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Blast {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let a: &dyn Blastcalc = self;
+        let b: &dyn Blastcalc = other;
+        a.cmp(b)
+    }
+}
+impl PartialEq for Blast {
+    fn eq(&self, other: &Self) -> bool {
+        let a: &dyn Blastcalc = self;
+        let b: &dyn Blastcalc = other;
+        a.eq(b)
+    }
+}
+impl Eq for Blast {}
 /// Blast results after being treated
 #[repr(C)]
 #[derive(Clone, Debug, Serialize)]
@@ -1532,33 +1582,52 @@ pub(crate) struct Blastmatch {
     pub(crate) identity: f32,
 }
 impl PartialOrd for Blastmatch {
-    /// Returns the partial ordering of this value with another, if any.
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 impl Ord for Blastmatch {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let a: &dyn Blastcalc = self;
+        let b: &dyn Blastcalc = other;
+        a.cmp(b)
+    }
+}
+impl PartialEq for Blastmatch {
+    fn eq(&self, other: &Self) -> bool {
+        let a: &dyn Blastcalc = self;
+        let b: &dyn Blastcalc = other;
+        a.eq(b)
+    }
+}
+impl Eq for Blastmatch {}
+impl PartialOrd for dyn Blastcalc {
+    /// Returns the partial ordering of this value with another, if any.
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for dyn Blastcalc {
     /// Compares this value with another for total ordering.
     fn cmp(&self, other: &Self) -> Ordering {
         if self.eq(other) {
             return Equal;
         }
-        match self.sseqid.cmp(&other.sseqid) {
-            std::cmp::Ordering::Equal => match self.sstart.cmp(&other.sstart) {
-                std::cmp::Ordering::Equal => self.send.cmp(&other.send).reverse(),
-                ord => ord,
-            },
-            ord => ord,
-        }
+        self.getsubject()
+            .cmp(other.getsubject())
+            .then(self.getpos().0.cmp(&other.getpos().0))
+            .then(self.getpos().1.cmp(&other.getpos().1).reverse())
     }
 }
-impl PartialEq for Blastmatch {
+impl PartialEq for dyn Blastcalc {
     /// Tests whether this value equals another.
     fn eq(&self, other: &Self) -> bool {
-        self.qseqid == other.qseqid && self.sstart == other.sstart && self.send == other.send
+        self.getsubject() == other.getsubject()
+            && self.getpos() == other.getpos()
+            && self.getquery() == other.getquery()
     }
 }
-impl Eq for Blastmatch {}
+impl Eq for dyn Blastcalc {}
 impl Blastmatch {
     #[allow(clippy::too_many_arguments)]
     /// Creates a new instance.
@@ -1632,13 +1701,6 @@ impl Display for Blastmatch {
         ))
     }
 }
-impl PartialEq for Blast {
-    /// Tests whether this value equals another.
-    fn eq(&self, other: &Self) -> bool {
-        self.qseqid == other.qseqid && self.sstart == other.sstart && self.send == other.send
-    }
-}
-impl Eq for Blast {}
 pub trait Blastcalc {
     #[allow(dead_code)]
     /// Returns the getseq.
@@ -1663,13 +1725,30 @@ pub trait Blastcalc {
     fn getstrand(&self) -> &Strand;
     /// Returns the getquery.
     fn getquery(&self) -> &Name;
+    /// Is a C region? (works only with GENE-DB release not the motifs)
+    fn isacgene(&self) -> bool {
+        match (self.getquery().label.as_ref(), self.getallelename()) {
+            (Some(label), _)
+                if !label.to_lowercase().ends_with("-region")
+                    || label.eq_ignore_ascii_case("c-region") =>
+            {
+                true
+            }
+            (Some(_), _) => false,
+            (None, name) => name.chars().nth(3) == Some('C'),
+        }
+    }
     /// Returns the allele name of the query.
     fn getallelename(&self) -> &str {
         self.getquery().getallelefromblast()
     }
-    /// Get position of the lab&el, not position of the element
+    /// Get position of the label, not position of the element
     fn getpositionfromsubject(&self) -> Option<(Position, Position, Strand)> {
         getpositionfromblast(self.getsubject())
+    }
+    /// Get label from subject
+    fn getlabelfromsubject(&self) -> Option<String> {
+        getlabelfromblast(self.getsubject())
     }
     /// Get chromosome from blast, not position of the element
     #[allow(dead_code)]
@@ -2723,6 +2802,7 @@ impl Genehit {
         construct
     }
     /// Returns the getgeneinfo.
+    #[allow(unused)]
     pub(crate) fn getgeneinfo(&self) -> &GeneInfosFinish {
         &self.geneinfo
     }
@@ -2746,6 +2826,32 @@ impl Genehit {
     pub(crate) fn isnewalleleandvalid(&self) -> bool {
         self.isnewallele()
             .is_some_and(|f| f && self.getstatus().getstatus().isvalid())
+    }
+}
+impl GenesList for Genehit {
+    fn alterstatus(&mut self, status: OkStatus) {
+        self.geneinfo.alterstatus(status);
+    }
+    fn getchromosome(&self) -> &str {
+        self.geneinfo.getchromosome()
+    }
+    fn getend(&self) -> &Position {
+        self.geneinfo.getend()
+    }
+    fn getgene(&self) -> &Genename {
+        self.geneinfo.getgene()
+    }
+    fn getstart(&self) -> &Position {
+        &self.geneinfo.start
+    }
+    fn getstatus(&self) -> &OkStatus {
+        self.geneinfo.getstatus()
+    }
+    fn setchromosome(&mut self, chromosome: String) {
+        self.geneinfo.setchromosome(chromosome);
+    }
+    fn setgene(&mut self, gene: Genename) {
+        self.geneinfo.setgene(gene);
     }
 }
 impl From<GeneInfosFinish> for Genehit {

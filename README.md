@@ -60,7 +60,7 @@ The zip containing the script would be in ``/output`` in current folder.
 Here is the command to execute with example files from the repository folder on linux 64bits:
 
 ```bash
-binaries/IMGT_StatAssembly_linux_x64_86 --totalread --extractedlength 4772468 -a example_files/assembly.fasta -p -z -f example_files/CHM13v2.0.bam -s human -l example_files/CHM13v2.0loc.csv -g example_files/CHM13v2.0geneloc.csv --splitfasta -o results/ full
+binaries/IMGT_StatAssembly_linux_x64_86 --splitfasta --totalread --extractedlength 4772468 -a example_files/assembly.fasta -p -z -f example_files/CHM13v2.0.bam -s human -l example_files/CHM13v2.0loc.csv -g example_files/CHM13v2.0geneloc.csv --splitfasta -o results/ full
 ```
 
 The list of arguments used in the example (more available in software help):
@@ -71,6 +71,7 @@ The list of arguments used in the example (more available in software help):
 * ``--splitfasta`` to split fasta sequence
 * ``-z`` to create a small output BAM file
 * ``-p`` for pileups.
+* ``--splitfasta`` to separate FASTA sequence of each locus
 * ``-l`` is the locus file (see [input file section](#script-input-files-and-data))
 * ``--extractedlength`` is the length of the extracted assembly from the BAM file if it is partial/truncated, else it is automatically calculated.
 * ``-g`` is the gene list file (see [input file section](#script-input-files-and-data))
@@ -96,6 +97,8 @@ The script has three different command (last argument):
 - `find` allows to find the IG/TR loci and genes. The assembly (`-a`) must be provided.
 - `analyze` allows the analysis of IG/TR loci and genes.
 - `full` launches find command then analyze command.
+
+**Software needs network access to access IMGT servers in find and full mode.**
 
 ### Find
 
@@ -251,7 +254,9 @@ For each assembly (in the graph named readresult.png) and for each allele (if ap
   - *geneanalysis.csv*: List all genes, their chromosome, strand, start and end. It displays the average read coverage (the ratio of the average length of the reads covering this zone compared to the length of the given region), the number of reads on this region. Then for each position, the number of reads in total with the number of reads with identical sequence (=), ones with substitutions (X) and ones with deletions (D) or insertions (I) and the ratio of reads with soft clips at that position (S). Readsfull column counts the number of reads spanning the entire region, whereas reads100 and reads100m shows respectively the number of reads matching without indels or with perfect match the full region. Realreads100m is a score of perfect match reads based on their phred score. Coveragex shows how much position are covered by at least x reads (default: 10, parameter: `coverage`).
 - *newloc.csv*: contains locus information with status (Accepted/Rejected).
 - *sequence.fasta.gz*: contains extracted sequence of all identified loci (compressed).
-- *validatedalleles.fasta*: contains the list of all alleles (with their closest IMGT/GENE-DB match) that are validated, as well as their locus.
+- *alleles.bed*: list of identified alleles in a BED format.
+- *validatedalleles.csv*: contains the list of all alleles (with their closest IMGT/GENE-DB match) that are validated, as well as their locus.
+- *allallelesblast.csv*: contains the list of all alleles (with their closest IMGT/GENE-DB match) whatever their status.
 - **genelist_new.csv*: gives a gene list for all loci (if not provided) based on closest IMGT/GENE-DB match. It does not provide gene status which is in ``gene_analysis.csv``.
 
 For each read matching perfectly the gene, a score is assigned. The sum is the realreads100m score. The score is rounded in the graph. This score is the average PHRED score quality of the read at the gene position:
