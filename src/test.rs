@@ -39,11 +39,11 @@ mod tests {
         getreaderoffile, givename,
         identification::{apply_borne, sendresult, sendresultcompressed},
         locusposparser,
-        pileup::checksamtools,
+        pileup::{checksamtools, commandlinepileup, printpileup},
         posread, printvalidatedallelesraw,
         r#struct::{
             Args, Blastmatch, FakeLocusinfo, Filecrea, Genehit, Genename, GenesList,
-            Haplotype::Primary, HashMapinfo, LocusHaplo, LocusInfos, Name, Position,
+            Haplotype::Primary, HashMapinfo, LocusHaplo, LocusInfos, Name, Phred, Position,
             Positionstrand, Species, SpeciesError, Status, Strand,
         },
         submissions::{
@@ -66,6 +66,90 @@ mod tests {
     /// Test: asserts that BLAST is installed and working.
     fn checkblast() {
         assert!(checkifblastpresent())
+    }
+    #[test]
+    fn testphredscore() {
+        let testo = TempDir::new().unwrap();
+        let a = NamedTempFile::with_suffix("test4.bam").unwrap();
+        let output = format!("-z={}", a.path().to_str().unwrap());
+        // Fake args as a Vec<&str>
+        let fake_args = vec![
+            "IMGT_StatAssembly",
+            "-f",
+            "example_files/CHM13v2.0.bam",
+            "-a",
+            "example_files/assembly.fasta",
+            "-l",
+            "example_files/CHM13v2.0loc.csv",
+            "-s",
+            "human",
+            "-g",
+            "example_files/CHM13v2.0geneloc.csv",
+            "-o",
+            testo.path().to_str().unwrap(),
+            &output,
+            "analyze",
+        ];
+        // Parse using `try_parse_from`
+        let args4 = Args::try_parse_from(fake_args)
+            .map_err(|f| f.to_string())
+            .unwrap();
+        let spec = Species::newunchecked(&args4.species);
+        let (mut result, _blast, _release) = match locusposparser(&args4, &spec, false) {
+            Err(e) => panic!("Error is {e}"),
+            Ok(a) => a,
+        };
+        let progress = getprogressbarclassic(result.len().try_into().unwrap_or_default()).unwrap();
+        let mut i = 0;
+        let mean = getorsetparams(Path::new("example_files/results/.mean"), &args4).unwrap();
+        let mut locushash: BTreeMap<LocusInfos, Vec<Genehit>> = BTreeMap::new();
+        for loci in result.iter_mut() {
+            let info = posread(&args4, loci).unwrap();
+            loci.setstatus(mean.getmean(), &args4, &info);
+            let genelist = extractgenelist(&args4, loci, false).unwrap();
+            for mut gene in genelist {
+                let (infos, _) = generategeneinfos(&args4, &mut gene).unwrap();
+                let pileup = RustPileups::new(
+                    args4.file.as_ref().unwrap(),
+                    args4.index.as_ref(),
+                    args4.assembly.as_ref(),
+                    args4.assemblyindex.as_ref(),
+                    bam::FetchDefinition::RegionString(
+                        gene.getchromosome().as_bytes(),
+                        gene.getstart().getzbasedpos().try_into().unwrap(),
+                        gene.getend().getobasedpos().try_into().unwrap(),
+                    ),
+                    RustPileupConfig::default(),
+                )
+                .unwrap();
+                let qual: Vec<Vec<u8>> = pileup
+                    .into_iter()
+                    .map(|p| p.qualities.first().unwrap().clone())
+                    .collect_vec();
+                let mut newvec: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
+                qual.iter().for_each(|allreads| {
+                    allreads.iter().enumerate().for_each(|(index, e)| {
+                        newvec
+                            .entry(index)
+                            .and_modify(|phred| {
+                                phred.push(*e);
+                            })
+                            .or_insert(vec![*e]);
+                    })
+                });
+                let qual: Vec<Vec<u8>> = newvec.into_values().collect();
+                fs::write("toto.txt", format!("{:#?}", qual));
+                fs::write("toto3.txt", format!("{:#?}", infos.phredscore));
+                assert_eq!(
+                    infos.phredscore,
+                    Phred::new(qual),
+                    "PHRED score is different"
+                );
+            }
+            locushash.insert(loci.clone(), Vec::new());
+            i += 1;
+            progress.set_length(i);
+        }
     }
     #[test]
     #[allow(non_snake_case)]

@@ -2727,7 +2727,7 @@ pub trait GenesList {
     /// Returns the getend.
     fn getend(&self) -> &Position;
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 /// List of PHRED scores for a designed [Position].
 pub(crate) struct Phred(Vec<Vec<u8>>);
 impl Phred {

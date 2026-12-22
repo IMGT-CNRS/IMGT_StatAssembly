@@ -2218,6 +2218,63 @@ fn generategeneinfos(
         ) {
             readsfull += 1;
         }
+        let mut aligned = record.aligned_pairs();
+        let realstart = aligned.find(|p| {
+            p.last()
+                == Some(
+                    &gene
+                        .getpositionstart()
+                        .getobasedpos()
+                        .try_into()
+                        .unwrap_or(i64::MAX),
+                )
+        });
+        let realend = aligned.find(|p| {
+            p.last()
+                == Some(
+                    &gene
+                        .getpositionend()
+                        .getobasedpos()
+                        .try_into()
+                        .unwrap_or(i64::MAX),
+                )
+        });
+        let fscore = if let (Some(Some(start)), Some(Some(end))) = (
+            realstart.map(|p| p.first().copied()),
+            realend.map(|p| p.first().copied()),
+        ) {
+            println!("From {} to {}", start, end);
+            let newphredscore = record
+                .qual()
+                .iter()
+                .skip(start.try_into().unwrap_or_default())
+                .take(
+                    end.saturating_sub(start)
+                        .saturating_add(1)
+                        .try_into()
+                        .unwrap_or_default(),
+                )
+                .copied()
+                .collect::<Vec<u8>>();
+            let minscore = newphredscore
+                .iter()
+                .sorted_unstable()
+                .filter(|a| **a > 0u8)
+                .nth(newphredscore.len() / 2);
+            //Ponderation based on average quality of a read at a gene position
+            let fscore = match minscore {
+                Some(0..=10) | None => 0,
+                Some(11..=20) => 1,
+                Some(21..=30) => 3,
+                Some(31..=40) => 7,
+                Some(41..=50) => 9,
+                Some(51..) => 10,
+            } as f32;
+            phredscore.push(newphredscore);
+            fscore
+        } else {
+            0f32
+        };
         if !args.force
             && let Some(aligned) = iterblock(&record)
         {
@@ -2236,60 +2293,7 @@ fn generategeneinfos(
                 .into_iter()
                 .any(|p| validrange(p, gene.getpositionstart(), gene.getpositionend()))
             {
-                let mut aligned = record.aligned_pairs();
-                let realstart = aligned.find(|p| {
-                    p.last()
-                        == Some(
-                            &gene
-                                .getpositionstart()
-                                .getobasedpos()
-                                .try_into()
-                                .unwrap_or(i64::MAX),
-                        )
-                });
-                let realend = aligned.find(|p| {
-                    p.last()
-                        == Some(
-                            &gene
-                                .getpositionend()
-                                .getobasedpos()
-                                .try_into()
-                                .unwrap_or(i64::MAX),
-                        )
-                });
-                if let (Some(Some(start)), Some(Some(end))) = (
-                    realstart.map(|p| p.first().copied()),
-                    realend.map(|p| p.first().copied()),
-                ) {
-                    let newphredscore = record
-                        .qual()
-                        .iter()
-                        .skip(start.try_into().unwrap_or_default())
-                        .take(
-                            end.saturating_sub(start)
-                                .saturating_add(1)
-                                .try_into()
-                                .unwrap_or_default(),
-                        )
-                        .copied()
-                        .collect::<Vec<u8>>();
-                    let minscore = newphredscore
-                        .iter()
-                        .sorted_unstable()
-                        .filter(|a| **a > 0u8)
-                        .nth(newphredscore.len() / 2);
-                    //Ponderation based on average quality of a read at a gene position
-                    let fscore = match minscore {
-                        Some(0..=10) | None => 0,
-                        Some(11..=20) => 1,
-                        Some(21..=30) => 3,
-                        Some(31..=40) => 7,
-                        Some(41..=50) => 9,
-                        Some(51..) => 10,
-                    } as f32;
-                    phredscore.push(newphredscore);
-                    realreads100m = realreads100m.mul(10f32).add(fscore).div(10f32);
-                }
+                realreads100m = realreads100m.mul(10f32).add(fscore).div(10f32);
                 reads100m += 1;
             }
         }
