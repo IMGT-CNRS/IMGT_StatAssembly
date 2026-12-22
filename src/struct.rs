@@ -115,7 +115,7 @@ pub(crate) struct Args {
     /// Only strand-specific alignments to reference
     #[arg(long)]
     pub(crate) forward: bool,
-    /// Assembly fasta file. Required to find locus position
+    /// Assembly fasta file (fasta file not compressed). Required to find locus position
     #[arg(long, short = 'a', required_if_eq("command", "find"))]
     pub(crate) assembly: Option<PathBuf>,
     /// Assembly Index file if not default
@@ -2735,7 +2735,18 @@ impl Phred {
     pub(crate) fn new(score: Vec<Vec<u8>>) -> Self {
         Phred(score)
     }
+    /// Get average at a position
+    pub(crate) fn avgpos(&self, pos: usize) -> Option<u8> {
+        let mut score: Vec<u8> = self.0.iter().filter_map(|e| e.get(pos).copied()).collect();
+        if score.is_empty() {
+            return None;
+        }
+        let length = score.len();
+        let (_, val, _) = score.select_nth_unstable(length / 2);
+        Some(*val)
+    }
     /// Returns the per-block quality/annotation scores of the sequence.
+    #[allow(unused)]
     pub(crate) fn getscore(&self) -> Vec<&[u8]> {
         self.0.iter().map(Vec::as_slice).collect()
     }
