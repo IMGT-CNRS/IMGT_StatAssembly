@@ -2220,21 +2220,22 @@ fn generategeneinfos(
         }
         let mut aligned = record.aligned_pairs();
         let realstart = aligned.find(|p| {
+            //>= instead of = allows to get PHRED score assigned also to reads where there is indels, from the last matched position
             p.last()
-                == Some(
+                >= Some(
                     &gene
                         .getpositionstart()
-                        .getobasedpos()
+                        .getzbasedpos()
                         .try_into()
                         .unwrap_or(i64::MAX),
                 )
         });
         let realend = aligned.find(|p| {
             p.last()
-                == Some(
+                >= Some(
                     &gene
                         .getpositionend()
-                        .getobasedpos()
+                        .getzbasedpos()
                         .try_into()
                         .unwrap_or(i64::MAX),
                 )
@@ -2243,7 +2244,6 @@ fn generategeneinfos(
             realstart.map(|p| p.first().copied()),
             realend.map(|p| p.first().copied()),
         ) {
-            println!("From {} to {}", start, end);
             let newphredscore = record
                 .qual()
                 .iter()
@@ -2256,13 +2256,13 @@ fn generategeneinfos(
                 )
                 .copied()
                 .collect::<Vec<u8>>();
-            let minscore = newphredscore
+            let avgscore = newphredscore
                 .iter()
                 .sorted_unstable()
                 .filter(|a| **a > 0u8)
                 .nth(newphredscore.len() / 2);
             //Ponderation based on average quality of a read at a gene position
-            let fscore = match minscore {
+            let fscore = match avgscore {
                 Some(0..=10) | None => 0,
                 Some(11..=20) => 1,
                 Some(21..=30) => 3,
