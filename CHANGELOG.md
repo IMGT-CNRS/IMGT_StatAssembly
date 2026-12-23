@@ -1,3 +1,7 @@
+## v[2.3.2]
+
+- Allow GZ file for assembly and fix PHRED score calculations
+
 ## v[2.3.1] - 2026-12-20
 
 - Allow no internet parameters

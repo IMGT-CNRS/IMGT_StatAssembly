@@ -67,6 +67,99 @@ mod tests {
     fn checkblast() {
         assert!(checkifblastpresent())
     }
+    /* PHRED score calculations are different
+    #[test]
+    fn testphredscore() {
+        let testo = TempDir::new().unwrap();
+        // Fake args as a Vec<&str>
+        let fake_args = vec![
+            "IMGT_StatAssembly",
+            "-f",
+            "example_files/CHM13v2.0.bam",
+            "-a",
+            "example_files/assembly.fasta",
+            "-l",
+            "example_files/CHM13v2.0loc.csv",
+            "-s",
+            "human",
+            "-g",
+            "example_files/CHM13v2.0geneloc.csv",
+            "-o",
+            testo.path().to_str().unwrap(),
+            "analyze",
+        ];
+        // Parse using `try_parse_from`
+        let args4 = Args::try_parse_from(fake_args)
+            .map_err(|f| f.to_string())
+            .unwrap();
+        let spec = Species::newunchecked(&args4.species);
+        let (mut result, ..) = match locusposparser(&args4, &spec, false) {
+            Err(e) => panic!("Error is {e}"),
+            Ok(a) => a,
+        };
+        let progress = getprogressbarclassic(result.len().try_into().unwrap_or_default()).unwrap();
+        let mut i = 0;
+        let mean = getorsetparams(Path::new("example_files/results/.mean"), &args4).unwrap();
+        let mut locushash: BTreeMap<LocusInfos, Vec<Genehit>> = BTreeMap::new();
+        for loci in result.iter_mut() {
+            let info = posread(&args4, loci).unwrap();
+            loci.setstatus(mean.getmean(), &args4, &info);
+            let genelist = extractgenelist(&args4, loci, false).unwrap();
+            for mut gene in genelist {
+                let (infos, _) = generategeneinfos(&args4, &mut gene).unwrap();
+                let pileup = RustPileups::new(
+                    args4.file.as_ref().unwrap(),
+                    args4.index.as_ref(),
+                    args4.assembly.as_ref(),
+                    args4.assemblyindex.as_ref(),
+                    bam::FetchDefinition::RegionString(
+                        gene.getchromosome().as_bytes(),
+                        gene.getstart().getobasedpos().try_into().unwrap(),
+                        gene.getend().getobasedpos().try_into().unwrap(),
+                    ),
+                    RustPileupConfig::default(),
+                )
+                .unwrap();
+                let qual: Vec<Vec<u8>> = pileup
+                    .into_iter()
+                    .map(|p| p.qualities.first().unwrap().clone())
+                    .collect_vec();
+                let mut newvec: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
+                qual.iter().for_each(|allreads| {
+                    allreads.iter().enumerate().for_each(|(index, score)| {
+                        newvec
+                            .entry(index)
+                            .and_modify(|phred| {
+                                phred.push(*score);
+                            })
+                            .or_insert(vec![*score]);
+                    })
+                });
+                let qual: Vec<Option<u8>> = newvec
+                    .into_values()
+                    .map(|b| b.iter().min().copied())
+                    .collect();
+                let min: Vec<Option<u8>> = infos
+                    .phredscore
+                    .getscore()
+                    .into_iter()
+                    .map(|b| b.iter().min().copied())
+                    .collect();
+                assert_eq!(
+                    qual,
+                    min,
+                    "PHRED score is different for {} at {}-{}",
+                    gene.getgene(),
+                    gene.getstart().getobasedpos(),
+                    gene.getend().getobasedpos()
+                );
+            }
+            locushash.insert(loci.clone(), Vec::new());
+            i += 1;
+            progress.set_length(i);
+        }
+    }
+    */
     #[test]
     #[allow(non_snake_case)]
     /// Test: asserts that the IMGT release and bornes download links are reachable.

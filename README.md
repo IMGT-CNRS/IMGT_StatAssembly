@@ -296,6 +296,8 @@ If you use IMGT/StatAssembly in your work, please cite the article related to th
 > Gaoussou Sanou, Guilhem Zeitoun, Taciana Manso, Milad Eidi, François Grand, Anjana Kushwaha, Myriam Croze, Chahrazed Debbagh, Axel Vaillant, Maria Georga, Ariadni Papadaki, Ifigeneia Sideri, Shamsa Batool, Turkan Samadova, Joumana Jabado-Michaloud, Géraldine Folch, Véronique Giudicelli, Patrice Duroux, Sofia Kossida
 > *Nucleic Acids Research;*, gkaf1024, [https://doi.org/10.1093/nar/gkaf1024](https://doi.org/10.1093/nar/gkaf1024)
 
+Please also indicate the name DOI of the version you have used. All releases are followed on Zenodo and follow [Versioning](README.md#versioning). You can access all DOI on Zenodo: https://doi.org/10.5281/zenodo.23363622.
+
 ### Versioning
 
 Versions will follow [Semantic Versioning 2.0.0 (SemVer)](https://semver.org/).
