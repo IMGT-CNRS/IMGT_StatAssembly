@@ -2081,11 +2081,15 @@ fn generategeneinfos(
     let mut lock = io::stdout().lock();
     let mut reader =
         getreaderoffile(args).map_err(|e| io::Error::new(io::ErrorKind::BrokenPipe, e))?;
-    let (mut reads, mut readsfull, mut reads100, mut reads100m, mut realreads100m, mut phredscore) =
-        (0, 0, 0, 0, 0f32, Vec::new());
+    let (mut reads, mut readsfull, mut reads100, mut reads100m, mut realreads100m) =
+        (0, 0, 0, 0, 0f32);
     //O position is exclusive
     let genegenericrange =
         gene.getpositionstart().getzbasedpos()..gene.getpositionend().getobasedpos();
+    let mut phredscore: BTreeMap<i64, Vec<u8>> = genegenericrange
+        .clone()
+        .map(|position| (position as i64, Vec::new()))
+        .collect();
     let mut hash = {
         //As gene start is 1-ranged, put it as 0-range with -1. End is exclusive so -1/+1 = 0
         let mut hash: BTreeMap<Position, Posread> = BTreeMap::new(); //Match and full match and total
@@ -2122,6 +2126,59 @@ fn generategeneinfos(
         empty = false;
         reads += 1;
         record.cache_cigar();
+        let mut current_reference = None;
+        for (read_range, ref_range, cigar) in record.aligned_block_pairs_cigar() {
+            match cigar {
+                Cigar::Match(_) | Cigar::Equal(_) | Cigar::Diff(_) => {
+                    for (read_pos, ref_pos) in read_range.zip(ref_range) {
+                        current_reference = Some(ref_pos);
+                        if let Some(scores) = phredscore.get_mut(&ref_pos) {
+                            let quality = record
+                                .qual()
+                                .get(usize::try_from(read_pos).unwrap_or_default())
+                                .copied()
+                                .unwrap_or(u8::MAX);
+                            if quality > 0 {
+                                scores.push(quality);
+                            }
+                        }
+                    }
+                }
+                Cigar::Del(_) | Cigar::RefSkip(_) => {
+                    let read_pos = read_range.start;
+                    for ref_pos in ref_range {
+                        current_reference = Some(ref_pos);
+                        if let Some(scores) = phredscore.get_mut(&ref_pos) {
+                            let quality = record
+                                .qual()
+                                .get(usize::try_from(read_pos).unwrap_or_default())
+                                .copied()
+                                .unwrap_or(u8::MAX);
+                            if quality > 0 {
+                                scores.push(quality);
+                            }
+                        }
+                    }
+                }
+                Cigar::SoftClip(_) => {
+                    if let Some(ref_pos) = current_reference
+                        && let Some(scores) = phredscore.get_mut(&ref_pos)
+                    {
+                        for read_pos in read_range {
+                            let quality = record
+                                .qual()
+                                .get(usize::try_from(read_pos).unwrap_or_default())
+                                .copied()
+                                .unwrap_or(u8::MAX);
+                            if quality > 0 {
+                                scores.push(quality);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         let (refstart, refend) = match (
             u64::try_from(record.reference_start()),
             u64::try_from(record.reference_end()),
@@ -2262,16 +2319,14 @@ fn generategeneinfos(
                 .filter(|a| **a > 0u8)
                 .nth(newphredscore.len() / 2);
             //Ponderation based on average quality of a read at a gene position
-            let fscore = match avgscore {
+            (match avgscore {
                 Some(0..=10) | None => 0,
                 Some(11..=20) => 1,
                 Some(21..=30) => 3,
                 Some(31..=40) => 7,
                 Some(41..=50) => 9,
                 Some(51..) => 10,
-            } as f32;
-            phredscore.push(newphredscore);
-            fscore
+            }) as f32
         } else {
             0f32
         };
@@ -2358,6 +2413,7 @@ fn generategeneinfos(
             .unwrap_or(usize::MAX)) as f32)
         .round()
         / 1_000.0;
+    let phredscore = phredscore.into_values().collect::<Vec<Vec<u8>>>();
     let elem = GeneInfosFinish::new(
         gene.clone(),
         reads,

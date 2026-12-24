@@ -67,7 +67,7 @@ mod tests {
     fn checkblast() {
         assert!(checkifblastpresent())
     }
-    /* PHRED score calculations are different
+    // Compare per-position PHRED scores from both implementations.
     #[test]
     fn testphredscore() {
         let testo = TempDir::new().unwrap();
@@ -86,6 +86,7 @@ mod tests {
             "example_files/CHM13v2.0geneloc.csv",
             "-o",
             testo.path().to_str().unwrap(),
+            "--allreads",
             "analyze",
         ];
         // Parse using `try_parse_from`
@@ -120,34 +121,15 @@ mod tests {
                     RustPileupConfig::default(),
                 )
                 .unwrap();
-                let qual: Vec<Vec<u8>> = pileup
+                let pileup_scores: Vec<Vec<u8>> = pileup
                     .into_iter()
-                    .map(|p| p.qualities.first().unwrap().clone())
-                    .collect_vec();
-                let mut newvec: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
-                qual.iter().for_each(|allreads| {
-                    allreads.iter().enumerate().for_each(|(index, score)| {
-                        newvec
-                            .entry(index)
-                            .and_modify(|phred| {
-                                phred.push(*score);
-                            })
-                            .or_insert(vec![*score]);
-                    })
-                });
-                let qual: Vec<Option<u8>> = newvec
-                    .into_values()
-                    .map(|b| b.iter().min().copied())
+                    .map(|p| p.qualities.first().cloned().unwrap_or_default())
                     .collect();
-                let min: Vec<Option<u8>> = infos
-                    .phredscore
-                    .getscore()
-                    .into_iter()
-                    .map(|b| b.iter().min().copied())
-                    .collect();
+                fs::write("toto.txt", format!("{:#?}", pileup_scores));
+                fs::write("toto3.txt", format!("{:#?}", infos.phredscore.getscore()));
                 assert_eq!(
-                    qual,
-                    min,
+                    pileup_scores,
+                    infos.phredscore.getscore(),
                     "PHRED score is different for {} at {}-{}",
                     gene.getgene(),
                     gene.getstart().getobasedpos(),
@@ -159,7 +141,6 @@ mod tests {
             progress.set_length(i);
         }
     }
-    */
     #[test]
     #[allow(non_snake_case)]
     /// Test: asserts that the IMGT release and bornes download links are reachable.

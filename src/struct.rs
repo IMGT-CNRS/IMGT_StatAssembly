@@ -2728,16 +2728,16 @@ pub trait GenesList {
     fn getend(&self) -> &Position;
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-/// List of PHRED scores for a designed [Position].
+/// PHRED scores indexed by gene position, with one vector per position.
 pub(crate) struct Phred(Vec<Vec<u8>>);
 impl Phred {
     /// Creates a new instance.
     pub(crate) fn new(score: Vec<Vec<u8>>) -> Self {
         Phred(score)
     }
-    /// Get average at a position
+    /// Get the median quality at a position.
     pub(crate) fn avgpos(&self, pos: usize) -> Option<u8> {
-        let mut score: Vec<u8> = self.0.iter().filter_map(|e| e.get(pos).copied()).collect();
+        let mut score = self.0.get(pos)?.clone();
         if score.is_empty() {
             return None;
         }
@@ -2745,7 +2745,7 @@ impl Phred {
         let (_, val, _) = score.select_nth_unstable(length / 2);
         Some(*val)
     }
-    /// Returns the per-block quality/annotation scores of the sequence.
+    /// Returns the quality scores for each gene position.
     #[allow(unused)]
     pub(crate) fn getscore(&self) -> Vec<&[u8]> {
         self.0.iter().map(Vec::as_slice).collect()
