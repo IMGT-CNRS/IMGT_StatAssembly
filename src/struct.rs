@@ -1880,11 +1880,9 @@ impl From<&dyn Blastcalc> for Newfasta {
     }
 }
 pub(crate) trait Seqresult: Blastcalc {}
-impl TryFrom<&str> for Status {
-    type Error = io::Error;
-
-    /// Attempts to convert a value of another type into this type.
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+impl FromStr for Status {
+    type Err = io::Error;
+    fn from_str(value: &str) -> std::prelude::v1::Result<Self, Self::Err> {
         match value.to_lowercase().as_str() {
             "shorter" | "short" => Ok(Status::Shorter),
             "equal" | "eq" => Ok(Status::Equal),
@@ -1996,7 +1994,7 @@ impl FromStr for Newfasta {
         } else {
             return Err("Invalid header".to_string());
         };
-        let status = match Status::try_from(status) {
+        let status = match Status::from_str(status) {
             Ok(b) => b,
             Err(_) => return Err("Status is invalid".to_string()),
         };

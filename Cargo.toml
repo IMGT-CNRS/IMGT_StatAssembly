@@ -22,9 +22,8 @@ openssl-sys = { version = "0.9.119", features = ["vendored"] }
 ordered-float = "5.4"
 plotters = { version = "0.3.7", features = ["all_series","bitmap_backend"] }
 ranges = "0.4.0"
-extended-htslib = { path = "../extended-rustlib", features = ["bzip2","curl","lzma","static"] }
+extended-htslib = { version = "*", features = ["bzip2","curl","lzma","static"] }
 biobed = "*"
-#extended-htslib = { git = "https://src.koda.cnrs.fr/imgt-igh/extended-rustlib.git", features = ["bzip2","curl","lzma","static"] }
 serde = { version = "1.0.230", features = ["serde_derive"] }
 lazy_static = "1.5.1"
 regex = "1.13.2"

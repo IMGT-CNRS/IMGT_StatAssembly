@@ -219,7 +219,7 @@ fn filterread(args: &Args, record: &bam::Record) -> bool {
     }
     true
 }
-
+#[allow(unused)]
 /// Applies the default `samtools mpileup` read exclusions without changing the shared `filterread` pipeline.
 fn filterread_samtools(_args: &Args, record: &bam::Record) -> bool {
     !record.is_unmapped()
