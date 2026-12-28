@@ -219,6 +219,14 @@ fn filterread(args: &Args, record: &bam::Record) -> bool {
     }
     true
 }
+
+/// Applies the default `samtools mpileup` read exclusions without changing the shared `filterread` pipeline.
+fn filterread_samtools(_args: &Args, record: &bam::Record) -> bool {
+    !record.is_unmapped()
+        && !record.is_secondary()
+        && !record.is_quality_check_failed()
+        && !record.is_duplicate()
+}
 /// Opens the reference assembly FASTA file and returns an indexed reader.
 /// Automatically builds the `.fai` index if it is missing.
 fn getassemblyreader(args: &Args) -> io::Result<fasta::IndexedReader<File>> {
@@ -2078,6 +2086,17 @@ fn generategeneinfos(
     args: &Args,
     gene: &mut GeneInfos,
 ) -> io::Result<(GeneInfosFinish, BTreeMap<Position, Posread>)> {
+    generategeneinfos_with_filter(args, gene, filterread)
+}
+
+fn generategeneinfos_with_filter<F>(
+    args: &Args,
+    gene: &mut GeneInfos,
+    filter: F,
+) -> io::Result<(GeneInfosFinish, BTreeMap<Position, Posread>)>
+where
+    F: Fn(&Args, &bam::Record) -> bool,
+{
     let mut lock = io::stdout().lock();
     let mut reader =
         getreaderoffile(args).map_err(|e| io::Error::new(io::ErrorKind::BrokenPipe, e))?;
@@ -2120,7 +2139,7 @@ fn generategeneinfos(
                 eprintln!("Error with read skipped: {e}");
                 continue;
             }
-            Ok(_) if !filterread(args, &record) => continue,
+            Ok(_) if !filter(args, &record) => continue,
             Ok(()) => (),
         }
         empty = false;
@@ -2138,9 +2157,7 @@ fn generategeneinfos(
                                 .get(usize::try_from(read_pos).unwrap_or_default())
                                 .copied()
                                 .unwrap_or(u8::MAX);
-                            if quality > 0 {
-                                scores.push(quality);
-                            }
+                            scores.push(quality);
                         }
                     }
                 }
@@ -2154,9 +2171,7 @@ fn generategeneinfos(
                                 .get(usize::try_from(read_pos).unwrap_or_default())
                                 .copied()
                                 .unwrap_or(u8::MAX);
-                            if quality > 0 {
-                                scores.push(quality);
-                            }
+                            scores.push(quality);
                         }
                     }
                 }
@@ -2170,9 +2185,7 @@ fn generategeneinfos(
                                 .get(usize::try_from(read_pos).unwrap_or_default())
                                 .copied()
                                 .unwrap_or(u8::MAX);
-                            if quality > 0 {
-                                scores.push(quality);
-                            }
+                            scores.push(quality);
                         }
                     }
                 }

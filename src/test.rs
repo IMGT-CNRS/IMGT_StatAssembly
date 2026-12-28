@@ -35,8 +35,8 @@ mod tests {
     };
 
     use crate::{
-        extractgenelist, filtervalidatedallelesrecreate, generategeneinfos, getorsetparams,
-        getreaderoffile, givename,
+        extractgenelist, filterread_samtools, filtervalidatedallelesrecreate, generategeneinfos,
+        generategeneinfos_with_filter, getorsetparams, getreaderoffile, givename,
         identification::{apply_borne, sendresult, sendresultcompressed},
         locusposparser,
         pileup::checksamtools,
@@ -86,7 +86,6 @@ mod tests {
             "example_files/CHM13v2.0geneloc.csv",
             "-o",
             testo.path().to_str().unwrap(),
-            "--allreads",
             "analyze",
         ];
         // Parse using `try_parse_from`
@@ -107,7 +106,8 @@ mod tests {
             loci.setstatus(mean.getmean(), &args4, &info);
             let genelist = extractgenelist(&args4, loci, false).unwrap();
             for mut gene in genelist {
-                let (infos, _) = generategeneinfos(&args4, &mut gene).unwrap();
+                let (infos, _) =
+                    generategeneinfos_with_filter(&args4, &mut gene, filterread_samtools).unwrap();
                 let pileup = RustPileups::new(
                     args4.file.as_ref().unwrap(),
                     args4.index.as_ref(),
@@ -125,8 +125,7 @@ mod tests {
                     .into_iter()
                     .map(|p| p.qualities.first().cloned().unwrap_or_default())
                     .collect();
-                fs::write("toto.txt", format!("{:#?}", pileup_scores));
-                fs::write("toto3.txt", format!("{:#?}", infos.phredscore.getscore()));
+
                 assert_eq!(
                     pileup_scores,
                     infos.phredscore.getscore(),
