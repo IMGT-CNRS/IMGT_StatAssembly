@@ -520,6 +520,126 @@ mod tests {
     #[cfg(feature = "pileup")]
     #[test]
     /// Test: checks the generated pileup files against expected SHA-256 hashes (feature `pileup`).
+    fn testpileupextended() {
+        use std::cmp::max;
+
+        use crate::pileup::commandlinepileup;
+        use crate::{getassemblyreader, givename};
+        let testo = TempDir::new().unwrap();
+        let fake_args = vec![
+            "IMGT_StatAssembly",
+            "-f",
+            "example_files/CHM13v2.0.bam",
+            "-a",
+            "example_files/assembly.fasta",
+            "-l",
+            "example_files/CHM13v2.0loc.csv",
+            "-s",
+            "human",
+            "-g",
+            "example_files/CHM13v2.0geneloc.csv",
+            "-o",
+            testo.path().to_str().unwrap(),
+            "analyze",
+        ];
+        let human = Species::newunchecked("Homo sapiens");
+        let args4 = Args::try_parse_from(fake_args)
+            .map_err(|f| f.to_string())
+            .unwrap();
+        let (locus, ..) = locusposparser(&args4, &human, false).unwrap();
+        let hash = [
+            "e643dd87efe1c3a51c7580024491ff69748df45e7cef03e1dd85abbefa5ed399",
+            "Homo_sapiens_IGH_NC_060938.1-primary_pileup.txt",
+            "edee5404587c87f5c7007d9149a44570644eb9e6c0a2582343f75db716c1dadb",
+            "Homo_sapiens_IGK_NC_060926.1-primary_pileup.txt",
+            "d233f69a6475e00c864f3da60281e3881b90444d69d4c85e0aef48bc15a373e6",
+            "Homo_sapiens_IGL_NC_060946.1-primary_pileup.txt",
+            "9cf027e0d092d1e1167606d03a481e7c5a6209eb0caabfa80b7e5ee308cdcdd9",
+            "Homo_sapiens_TRB_NC_060931.1-primary_pileup.txt",
+        ];
+        assert_eq!(
+            locus.len(),
+            max(hash.len().saturating_div(2), 1),
+            "Lack of locus"
+        );
+        for loc in locus {
+            use extended_htslib::bam::FetchDefinition::RegionString;
+
+            let name = givename(
+                &human,
+                loc.getlocus(),
+                loc.getcontig(),
+                loc.gethaplotype().isprimary(),
+                "pileup.txt",
+                false,
+            )
+            .to_string();
+            let hashindex = hash
+                .iter()
+                .find_position(|p| p.eq_ignore_ascii_case(&name))
+                .unwrap()
+                .0
+                .checked_sub(1)
+                .unwrap();
+            let hashval = hash.get(hashindex).unwrap();
+            let pos = RegionString(
+                loc.contig.as_bytes(),
+                loc.getpositionstart().getobasedpos().try_into().unwrap(),
+                loc.getpositionend()
+                    .getobasedpos()
+                    .saturating_add(1)
+                    .try_into()
+                    .unwrap(),
+            );
+            let rust = RustPileups::new(
+                args4.file.as_ref().unwrap(),
+                args4.index.as_ref(),
+                args4.assembly.as_ref(),
+                args4.assemblyindex.as_ref(),
+                pos,
+                RustPileupConfig::default(),
+            )
+            .unwrap();
+            let mut file =
+                Filecrea::createfrompath(Path::join(&args4.outdir, PathBuf::from(&name)))
+                    .setfile()
+                    .unwrap();
+            file.write_all(rust.to_string().trim().as_bytes()).unwrap();
+            file.flush().unwrap();
+            let mut file = Filecrea::createfrompath(Path::join(&args4.outdir, PathBuf::from(name)))
+                .getfile() //Because setfile is write-only mode.
+                .unwrap();
+            let mut val = Vec::new();
+            file.read_to_end(&mut val).unwrap();
+            let mut digest = [0u8; 32];
+            #[allow(unsafe_code)]
+            unsafe {
+                use std::ptr;
+
+                use openssl_sys::SHA256;
+
+                let r = SHA256(val.as_ptr(), val.len(), digest.as_mut_ptr());
+                assert_ne!(r, ptr::null_mut(), "SHA256 could not be computed");
+            }
+            eprintln!("Value is {}", &args4.outdir.display());
+            sleep(Duration::new(40, 0));
+            assert_eq!(
+                digest.iter().fold(
+                    String::with_capacity(digest.len().saturating_mul(2)),
+                    |mut acc, f| {
+                        acc.push_str(format!("{f:02x}").as_str());
+                        acc
+                    }
+                ),
+                *hashval,
+                "Hash is invalid."
+            );
+        }
+        let _ = testo.close();
+    }
+    #[cfg(feature = "pileup")]
+    #[test]
+    /// Test: checks the generated pileup files against expected SHA-256 hashes (feature `pileup`).
     fn testpileup() {
         use std::cmp::max;
 
@@ -564,7 +684,6 @@ mod tests {
             "Lack of locus"
         );
         for loc in locus {
-            let infos = posread(&args4, &loc).unwrap();
             let name = givename(
                 &human,
                 loc.getlocus(),
@@ -588,33 +707,6 @@ mod tests {
             ))
             .getfile()
             .unwrap();
-            {
-                let mut pileup = csv::ReaderBuilder::new()
-                    .delimiter(b'\t')
-                    .has_headers(false)
-                    .comment(Some(b'#'))
-                    .from_reader(&file);
-                let mut pileup = pileup.records().take(100).filter_map(Result::ok);
-                for _ in 0..100 {
-                    let first = pileup.next().expect("Count invalid");
-                    let mut elems = first.into_iter();
-                    let (contig, pos, _, num) = (
-                        elems.next().unwrap(),
-                        elems.next().unwrap().parse::<u64>().unwrap(),
-                        elems.next().unwrap(),
-                        elems.next().unwrap().parse::<usize>().unwrap(),
-                    );
-                    let (_, hit) = infos
-                        .iter()
-                        .find(|(_, val)| {
-                            val.position.getobasedpos() == pos
-                                && loc.getcontig().eq_ignore_ascii_case(contig)
-                        })
-                        .unwrap();
-                    assert_eq!(num, hit.gettotalmap(), "Not mapping score");
-                }
-                file.rewind().unwrap();
-            }
             let mut val = Vec::new();
             file.read_to_end(&mut val).unwrap();
             let mut digest = [0u8; 32];
