@@ -1,0 +1,39 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+abstract: >-
+  LOSAT (LOcal Sequence Alignment Tool) is a pure-Rust reimplementation of the
+  local search programs and database tools of NCBI BLAST+, as a command-line
+  executable, Rust and Python libraries, and a WebAssembly engine, designed for
+  output parity with NCBI BLAST+ 2.17.0 at lower memory use.
+authors:
+- family-names: "ZEITOUN"
+  given-names: "Guilhem"
+  orcid: "https://orcid.org/0009-0002-6742-1646"
+title: "IMGT_StatAssembly"
+version: 2.3.2
+doi: 10.5281/zenodo.23363623
+date-released: 2026-12-30
+url: "https://github.com/IMGT-CNRS/IMGT_StatAssembly"
+license: EUPL-1.2
+keywords:
+  - bioinformatics
+  - bam
+  - immunogenetics
+  - rust
+preferred-citation:
+  type: article
+  authors:
+  - family-names: "SANOU"
+    given-names: "Gaoussou"
+    orcid: "https://orcid.org/0000-0003-2204-2466"
+  - family-names: "ZEITOUN"
+    given-names: "Guilhem"
+    orcid: "https://orcid.org/0009-0002-6742-1646"
+  doi: "10.1093/nar/gkaf1024"
+  journal: "Nucleic Acids Research"
+  start: 1119 # First page number
+  end: 1132 # Last page number
+  title: "IMGT® at scale: FAIR, dynamic, and automated tools for immune locus analysis"
+  issue: 1
+  volume: 54
+  year: 2026
