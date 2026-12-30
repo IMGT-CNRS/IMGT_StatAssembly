@@ -1,10 +1,7 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 abstract: >-
-  LOSAT (LOcal Sequence Alignment Tool) is a pure-Rust reimplementation of the
-  local search programs and database tools of NCBI BLAST+, as a command-line
-  executable, Rust and Python libraries, and a WebAssembly engine, designed for
-  output parity with NCBI BLAST+ 2.17.0 at lower memory use.
+  IMGT/StatAssembly is a software to assess IG/TR locus and alleles confidence.
 authors:
 - family-names: "ZEITOUN"
   given-names: "Guilhem"
