@@ -523,8 +523,7 @@ mod tests {
     fn testpileupextended() {
         use std::cmp::max;
 
-        use crate::pileup::commandlinepileup;
-        use crate::{getassemblyreader, givename};
+        use crate::givename;
         let testo = TempDir::new().unwrap();
         let fake_args = vec![
             "IMGT_StatAssembly",

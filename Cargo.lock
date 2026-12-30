@@ -999,9 +999,7 @@ dependencies = [
 
 [[package]]
 name = "extended-htslib"
-version = "0.4.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bd5e73beb38f93f7fe9670a478df9498438178e5613dc3e055eff30621fcd952"
+version = "0.4.6"
 dependencies = [
  "bio-types",
  "byteorder",
