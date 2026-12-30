@@ -2145,12 +2145,10 @@ where
         empty = false;
         reads += 1;
         record.cache_cigar();
-        let mut current_reference = None;
         for (read_range, ref_range, cigar) in record.aligned_block_pairs_cigar() {
             match cigar {
                 Cigar::Match(_) | Cigar::Equal(_) | Cigar::Diff(_) => {
                     for (read_pos, ref_pos) in read_range.zip(ref_range) {
-                        current_reference = Some(ref_pos);
                         if let Some(scores) = phredscore.get_mut(&ref_pos) {
                             let quality = record
                                 .qual()
@@ -2164,22 +2162,7 @@ where
                 Cigar::Del(_) | Cigar::RefSkip(_) => {
                     let read_pos = read_range.start;
                     for ref_pos in ref_range {
-                        current_reference = Some(ref_pos);
                         if let Some(scores) = phredscore.get_mut(&ref_pos) {
-                            let quality = record
-                                .qual()
-                                .get(usize::try_from(read_pos).unwrap_or_default())
-                                .copied()
-                                .unwrap_or(u8::MAX);
-                            scores.push(quality);
-                        }
-                    }
-                }
-                Cigar::SoftClip(_) => {
-                    if let Some(ref_pos) = current_reference
-                        && let Some(scores) = phredscore.get_mut(&ref_pos)
-                    {
-                        for read_pos in read_range {
                             let quality = record
                                 .qual()
                                 .get(usize::try_from(read_pos).unwrap_or_default())

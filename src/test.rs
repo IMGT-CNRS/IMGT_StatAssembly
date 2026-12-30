@@ -584,11 +584,7 @@ mod tests {
             let pos = RegionString(
                 loc.contig.as_bytes(),
                 loc.getpositionstart().getobasedpos().try_into().unwrap(),
-                loc.getpositionend()
-                    .getobasedpos()
-                    .saturating_add(1)
-                    .try_into()
-                    .unwrap(),
+                loc.getpositionend().getobasedpos().try_into().unwrap(),
             );
             let rust = RustPileups::new(
                 args4.file.as_ref().unwrap(),
@@ -603,7 +599,8 @@ mod tests {
                 Filecrea::createfrompath(Path::join(&args4.outdir, PathBuf::from(&name)))
                     .setfile()
                     .unwrap();
-            file.write_all(rust.to_string().trim().as_bytes()).unwrap();
+            file.write_all(rust.to_string().as_bytes()).unwrap();
+            file.write_all(b"\n").unwrap();
             file.flush().unwrap();
             let mut file = Filecrea::createfrompath(Path::join(&args4.outdir, PathBuf::from(name)))
                 .getfile() //Because setfile is write-only mode.
@@ -620,8 +617,6 @@ mod tests {
                 let r = SHA256(val.as_ptr(), val.len(), digest.as_mut_ptr());
                 assert_ne!(r, ptr::null_mut(), "SHA256 could not be computed");
             }
-            eprintln!("Value is {}", &args4.outdir.display());
-            sleep(Duration::new(40, 0));
             assert_eq!(
                 digest.iter().fold(
                     String::with_capacity(digest.len().saturating_mul(2)),
