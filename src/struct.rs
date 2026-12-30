@@ -121,9 +121,7 @@ pub(crate) struct Args {
     /// Assembly Index file if not default
     #[arg(long, short = 'j')]
     pub(crate) assemblyindex: Option<PathBuf>,
-    /// Do not launch BLAST analysis (required for find analysis)
-    #[arg(long)]
-    pub(crate) noblast: bool,
+
     /// Query full quality PHRED score (script will be longer to execute)
     #[arg(long)]
     pub(crate) fullquality: bool,

@@ -70,9 +70,9 @@ use strum::IntoEnumIterator;
 use crate::r#struct::*;
 use crate::submissions::{
     GITHUBHOME, GITHUBVERSION, INVALIDCOVERAGE, NOTENOUGHMATCHREADS, RELEASELINK, REQUESTCLIENT,
-    SOFTCLIPTOOMUCH, SUSPICIOUSPOSITIONALERT, VQUESTLINK, askforsubmission, checkifblastpresent,
-    generatelightbam, generatesequence, generatesplitsequence, genesblast, getprogressbarclassic,
-    getprogressbarspin, positionfiltering,
+    SOFTCLIPTOOMUCH, SUSPICIOUSPOSITIONALERT, VQUESTLINK, askforsubmission, generatelightbam,
+    generatesequence, generatesplitsequence, genesblast, getprogressbarclassic, getprogressbarspin,
+    positionfiltering,
 };
 use extended_htslib::bam::ext::{BamRecordExtensions, IterAlignedPairs};
 use extended_htslib::bam::record::{Cigar, CsValue};
@@ -385,7 +385,6 @@ fn getglobalmismatch(record: &bam::Record) -> usize {
 fn locusposparser(
     args: &Args,
     realspecies: &Species,
-    blastpresent: bool,
 ) -> std::io::Result<(Vec<LocusInfos>, Option<Vec<Blastmatch>>, String)> {
     let mut records = Vec::new();
     if let Some(arg) = &args.locuspos {
@@ -452,7 +451,7 @@ fn locusposparser(
             .filter(|p| p.contig.is_none())
             .collect::<Vec<&mut FakeLocusinfo>>(),
     ) {
-        (Some(_), b) if !b.is_empty() && blastpresent => {
+        (Some(_), b) if !b.is_empty() => {
             let (locus, blast, release4) = locusallposition(realspecies, args)?;
             release = release4;
             b.into_iter().for_each(|p| {
@@ -466,13 +465,7 @@ fn locusposparser(
             });
             locusrecord.1 = Some(blast);
         }
-        (Some(_), b) if !b.is_empty() && !blastpresent => {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "Cannot perform automatic detection without BLAST. Please provide position."
-                    .to_string(),
-            ));
-        }
+
         (None, b) if !b.is_empty() => {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -1164,17 +1157,12 @@ where
 /// Handles the `find` sub-command: writes the resolved locus positions, generates a gene list
 /// via BLAST, and optionally creates a light BAM file.
 fn findanalyse(
-    blastpresent: bool,
     blastcheck: &Option<Vec<Blastmatch>>,
     args: &mut Args,
     locus: &[LocusInfos],
     speciesblast: &Species,
     _release: Option<String>,
 ) {
-    if !blastpresent {
-        eprintln!("To find the locus, BLAST must be present");
-        return;
-    }
     if let Err(e) = printnewloc(args, locus) {
         eprintln!("Error setting new locus result: {e}");
         return;
@@ -1387,11 +1375,7 @@ fn main() -> ExitCode {
             .getid()
             .map_or("Unknown".to_string(), |f| f.to_string())
     );
-    let blastpresent = !args.noblast && checkifblastpresent();
-    if !blastpresent {
-        eprintln!("BLAST is not found and won't be used, some analysis won't be performed.");
-        args.nosubmit = true;
-    }
+
     //Get locus, geneloc and outputdir, print errors if we have
     let outputdir = match checklocusandoutput(&args) {
         Ok(a) => a.clone(),
@@ -1400,14 +1384,13 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let (mut locus, mut blastcheck, releaseversion) =
-        match locusposparser(&args, &speciesblast, blastpresent) {
-            Err(f) => {
-                eprintln!("Error locus parser: {f}");
-                return ExitCode::FAILURE;
-            }
-            Ok(b) => b,
-        };
+    let (mut locus, mut blastcheck, releaseversion) = match locusposparser(&args, &speciesblast) {
+        Err(f) => {
+            eprintln!("Error locus parser: {f}");
+            return ExitCode::FAILURE;
+        }
+        Ok(b) => b,
+    };
     let mut releaseversion = if releaseversion.trim().is_empty() {
         None
     } else {
@@ -1422,7 +1405,6 @@ fn main() -> ExitCode {
     locus.sort_unstable();
     if args.command == Command::Find {
         findanalyse(
-            blastpresent,
             &blastcheck,
             &mut args,
             &locus,
@@ -1599,7 +1581,7 @@ fn main() -> ExitCode {
                         (b, None)
                     }
                     Ok(b) => {
-                        if args.assembly.as_ref().is_some() && blastpresent {
+                        if args.assembly.is_some() {
                             println!("Blasting gene list");
                             let geneinfo: Vec<GeneInfos> =
                                 b.iter().map(|f| f.clone().into()).collect();
@@ -1637,7 +1619,7 @@ fn main() -> ExitCode {
                 }
             } else {
                 //We have an assembly
-                if args.assembly.is_some() && blastpresent {
+                if args.assembly.is_some() {
                     let data = match generategenelist(
                         blastcheck.as_ref(),
                         &speciesblast,

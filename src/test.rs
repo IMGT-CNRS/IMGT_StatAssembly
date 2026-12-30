@@ -47,9 +47,8 @@ mod tests {
             Positionstrand, Species, SpeciesError, Status, Strand,
         },
         submissions::{
-            BORNESLINK, RELEASELINK, REQUESTCLIENT, checkifblastpresent, decompressseq,
-            fileincache, generatelightbam, generatesequence, generatesequenceraw,
-            getprogressbarclassic,
+            BORNESLINK, RELEASELINK, REQUESTCLIENT, decompressseq, fileincache, generatelightbam,
+            generatesequence, generatesequenceraw, getprogressbarclassic,
         },
     };
     use clap::Parser;
@@ -62,11 +61,51 @@ mod tests {
     #[allow(unused)]
     use num_format::{Locale, ToFormattedString};
     use tempfile::{NamedTempFile, TempDir, env};
+
     #[test]
-    /// Test: asserts that BLAST is installed and working.
-    fn checkblast() {
-        assert!(checkifblastpresent())
+    fn test_losat_blastn_equivalence() {
+        let dir = TempDir::new().unwrap();
+        let query = dir.path().join("query.fa");
+        let subject = dir.path().join("subject.fa");
+        let output = dir.path().join("blastn.out");
+        let sequence = "ACGTTTACG".repeat(40);
+        fs::write(&query, format!(">query\n{sequence}\n")).unwrap();
+        fs::write(&subject, format!(">subject\n{sequence}\n")).unwrap();
+
+        let losat = crate::submissions::losat_blast_report(
+            &query,
+            &subject,
+            &crate::r#struct::Blastlevel::Normal,
+        )
+        .unwrap();
+        let status = Command::new("blastn")
+            .args([
+                "-query",
+                query.to_str().unwrap(),
+                "-subject",
+                subject.to_str().unwrap(),
+                "-perc_identity",
+                "75",
+                "-task",
+                "blastn",
+                "-out",
+                output.to_str().unwrap(),
+                "-word_size",
+                "15",
+                "-max_target_seqs",
+                "25",
+                "-max_hsps",
+                "40",
+                "-outfmt",
+                "6 qseqid sseqid qstart qend sstart send qlen length pident gaps sseq",
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success(), "blastn failed");
+        let ncbi = fs::read(output).unwrap();
+        assert_eq!(losat, ncbi, "LOSAT and blastn reports differ");
     }
+
     // Compare per-position PHRED scores from both implementations.
     #[test]
     fn testphredscore() {
@@ -93,7 +132,7 @@ mod tests {
             .map_err(|f| f.to_string())
             .unwrap();
         let spec = Species::newunchecked(&args4.species);
-        let (mut result, ..) = match locusposparser(&args4, &spec, false) {
+        let (mut result, ..) = match locusposparser(&args4, &spec) {
             Err(e) => panic!("Error is {e}"),
             Ok(a) => a,
         };
@@ -341,12 +380,14 @@ mod tests {
         let args4 = Args::try_parse_from(fake_args)
             .map_err(|f| f.to_string())
             .unwrap();
-        let (mut locus, ..) = locusposparser(&args4, &human, false).unwrap();
+        let (mut locus, ..) = locusposparser(&args4, &human).unwrap();
         locus.sort_unstable(); //Because sorted in mergedlocus function
         let matcher = |name: &Path, locus: &[LocusInfos]| {
-            let seq = generatesequence(&args4, testo.path(), true, locus, None).unwrap();
-            let mut bufone = BufReader::new(std::fs::File::open(name).unwrap());
-            let mut buftwo = BufReader::new(seq.getfile().unwrap());
+            let seq = generatesequenceraw(&args4, locus).unwrap();
+            let mut bufone = BufReader::new(flate2::read::GzDecoder::new(
+                std::fs::File::open(name).unwrap(),
+            ));
+            let mut buftwo = BufReader::new(seq);
             loop {
                 let mut buf1 = [0; 4096];
                 let mut buf2 = buf1;
@@ -410,7 +451,7 @@ mod tests {
         let args4 = Args::try_parse_from(fake_args)
             .map_err(|f| f.to_string())
             .unwrap();
-        let (locus, ..) = locusposparser(&args4, &human, false).unwrap();
+        let (locus, ..) = locusposparser(&args4, &human).unwrap();
         let first = locus.first().unwrap();
         let mut args: Vec<String> = vec!["faidx", "-n", "100", "example_files/assembly.fasta"]
             .into_iter()
@@ -514,7 +555,7 @@ mod tests {
             .as_ref()
             .is_err_and(|e| e == &SpeciesError::Invalid(expected))
         {
-            panic!("Pongo should be blocked. Got {:?}", pongo.as_ref());
+            panic!("Pongo should be invalid. Got {:?}", pongo.as_ref());
         }
     }
     #[cfg(feature = "pileup")]
@@ -545,7 +586,7 @@ mod tests {
         let args4 = Args::try_parse_from(fake_args)
             .map_err(|f| f.to_string())
             .unwrap();
-        let (locus, ..) = locusposparser(&args4, &human, false).unwrap();
+        let (locus, ..) = locusposparser(&args4, &human).unwrap();
         let hash = [
             "e643dd87efe1c3a51c7580024491ff69748df45e7cef03e1dd85abbefa5ed399",
             "Homo_sapiens_IGH_NC_060938.1-primary_pileup.txt",
@@ -660,7 +701,7 @@ mod tests {
         let args4 = Args::try_parse_from(fake_args)
             .map_err(|f| f.to_string())
             .unwrap();
-        let (locus, ..) = locusposparser(&args4, &human, false).unwrap();
+        let (locus, ..) = locusposparser(&args4, &human).unwrap();
         commandlinepileup(&human, &args4, &locus).unwrap();
         let hash = [
             "e643dd87efe1c3a51c7580024491ff69748df45e7cef03e1dd85abbefa5ed399",
@@ -775,7 +816,7 @@ mod tests {
             .map_err(|f| f.to_string())
             .unwrap();
         let spec = Species::newunchecked(&args4.species);
-        let (result, _blast, _release) = match locusposparser(&args4, &spec, true) {
+        let (result, _blast, _release) = match locusposparser(&args4, &spec) {
             Err(e) => panic!("Error is {}", e),
             Ok(a) => a,
         };
@@ -833,7 +874,7 @@ mod tests {
             .map_err(|f| f.to_string())
             .unwrap();
         let spec = Species::newunchecked("Homo sapiens");
-        let (result, _blast, _release) = locusposparser(&args4, &spec, true).expect("Error is {e}");
+        let (result, _blast, _release) = locusposparser(&args4, &spec).expect("Error is {e}");
         let mut parser = Cursor::new(Vec::new());
         parser
             .write_all(
@@ -939,7 +980,7 @@ TRG,Primary,NC_060931.1,38524763,38315134"
             .map_err(|f| f.to_string())
             .unwrap();
         let spec = Species::newunchecked(&args4.species);
-        let (mut result, _blast, _release) = match locusposparser(&args4, &spec, true) {
+        let (mut result, _blast, _release) = match locusposparser(&args4, &spec) {
             Err(e) => panic!("Error is {e}"),
             Ok(a) => a,
         };
@@ -1050,7 +1091,7 @@ TRG,Primary,NC_060931.1,38524763,38315134"
             .map_err(|f| f.to_string())
             .unwrap();
         let spec = Species::newunchecked(&args4.species);
-        let (locus, _blast, _release) = match locusposparser(&args4, &spec, true) {
+        let (locus, _blast, _release) = match locusposparser(&args4, &spec) {
             Err(e) => panic!("Error is {e}"),
             Ok(a) => a,
         };
@@ -1103,7 +1144,7 @@ TRG,Primary,NC_060931.1,38524763,38315134"
             .map_err(|f| f.to_string())
             .unwrap();
         let spec = Species::newunchecked(&args4.species);
-        let (mut result, _blast, _release) = match locusposparser(&args4, &spec, false) {
+        let (mut result, _blast, _release) = match locusposparser(&args4, &spec) {
             Err(e) => panic!("Error is {e}"),
             Ok(a) => a,
         };
