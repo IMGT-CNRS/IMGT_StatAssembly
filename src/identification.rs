@@ -32,8 +32,8 @@ use crate::{
         LocusInfos, Name, Position, Positionstrand, Species, Status, Strand,
     },
     submissions::{
-        BORNESLINK, MOTIFLINK, RELEASELINK, REQUESTCLIENT, VQUESTLINK, blastcommand, checkoverlap,
-        fileincache, getprogressbar, speciesandorphonfiltering,
+        BORNESLINK, MOTIFLINK, RELEASELINK, REQUESTCLIENT, VQUESTLINK, checkoverlap, fileincache,
+        getprogressbar, losatcommand, speciesandorphonfiltering,
     },
 };
 use std::{
@@ -67,7 +67,7 @@ where
         let subjectbis = subject.as_ref().to_path_buf();
         let _ = File::open(subject.as_ref())?; //Check subject can be opened and drop it directly
         let blast = s.spawn(move || {
-            let b = match blastcommand(referencepath, subjectbis.into(), Blastlevel::default()) {
+            let b = match losatcommand(referencepath, subjectbis.into(), Blastlevel::default()) {
                 Ok(b) => b,
                 Err(e) => {
                     return Err(io::Error::new(ErrorKind::InvalidData, e));
@@ -381,13 +381,18 @@ pub(crate) fn locusallposition(
     };
     range.map(|f| (f, data, releaseversion))
 }
+/// Returns whether a BLAST hit covers a good amount.
+pub(crate) fn is_best_match(blast: &Blast) -> bool {
+    match blast.length {
+        0..=30 => blast.length * 100 / blast.qlen > 85 && blast.pident >= 80.0,
+        31..=100 => blast.length * 100 / blast.qlen > 75 && blast.pident >= 75.0,
+        _ => blast.length * 100 / blast.qlen > 70 && blast.pident >= 70.0,
+    }
+}
+
 /// Keeps only BLAST hits covering a good amount.
 pub(crate) fn retainbestmatch(blast: &mut Vec<Blast>) {
-    blast.retain(|f| match f.length {
-        0..=30 => f.length * 100 / f.qlen > 85 && f.pident >= 80.0,
-        31..=100 => f.length * 100 / f.qlen > 75 && f.pident >= 75.0,
-        _ => f.length * 100 / f.qlen > 70 && f.pident >= 70.0,
-    });
+    blast.retain(is_best_match);
 }
 /// Downloads the IMGT bornes FASTA (gzipped) into the temp dir, using a 7-day cache unless bypassed.
 pub(crate) fn downloadbornes(args: &Args) -> Option<Filecrea> {

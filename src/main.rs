@@ -38,7 +38,7 @@ use crate::identification::{locusallposition, sendresult};
 #[cfg(feature = "pdf")]
 use crate::pdf::generatepdf;
 #[cfg(feature = "pileup")]
-use crate::pileup::commandlinepileup;
+use crate::pileup::printpileup;
 //#[cfg(feature = "pileup")]
 //use crate::pileup::printpileup;
 use crate::r#struct::AcceptedStatus::Rejected;
@@ -46,6 +46,7 @@ use bio::io::fasta;
 use biobed::BedFile;
 use clap::Parser;
 use extended_htslib::faidx;
+use flate2::read::GzDecoder;
 use itertools::Itertools;
 use plotters::coord::Shift;
 use plotters::coord::ranged1d::SegmentValue;
@@ -53,7 +54,8 @@ use plotters::style::full_palette::{BROWN_500, GREY_400};
 use rayon::prelude::*;
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::io::ErrorKind::{BrokenPipe, InvalidData, InvalidInput};
+use std::io::ErrorKind::{BrokenPipe, InvalidData, InvalidFilename, InvalidInput};
+use std::io::Read as newread;
 use std::num::NonZero;
 use std::ops::{Add, Div, Mul, Range, RangeInclusive, Sub};
 use std::path::Path;
@@ -68,9 +70,9 @@ use strum::IntoEnumIterator;
 use crate::r#struct::*;
 use crate::submissions::{
     GITHUBHOME, GITHUBVERSION, INVALIDCOVERAGE, NOTENOUGHMATCHREADS, RELEASELINK, REQUESTCLIENT,
-    SOFTCLIPTOOMUCH, SUSPICIOUSPOSITIONALERT, VQUESTLINK, askforsubmission, checkifblastpresent,
-    generatelightbam, generatesequence, generatesplitsequence, genesblast, getprogressbarclassic,
-    getprogressbarspin, positionfiltering,
+    SOFTCLIPTOOMUCH, SUSPICIOUSPOSITIONALERT, VQUESTLINK, askforsubmission, generatelightbam,
+    generatesequence, generatesplitsequence, genesblast, getprogressbarclassic, getprogressbarspin,
+    positionfiltering,
 };
 use extended_htslib::bam::ext::{BamRecordExtensions, IterAlignedPairs};
 use extended_htslib::bam::record::{Cigar, CsValue};
@@ -216,6 +218,14 @@ fn filterread(args: &Args, record: &bam::Record) -> bool {
         return false;
     }
     true
+}
+#[allow(unused)]
+/// Applies the default `samtools mpileup` read exclusions without changing the shared `filterread` pipeline.
+fn filterread_samtools(_args: &Args, record: &bam::Record) -> bool {
+    !record.is_unmapped()
+        && !record.is_secondary()
+        && !record.is_quality_check_failed()
+        && !record.is_duplicate()
 }
 /// Opens the reference assembly FASTA file and returns an indexed reader.
 /// Automatically builds the `.fai` index if it is missing.
@@ -375,7 +385,6 @@ fn getglobalmismatch(record: &bam::Record) -> usize {
 fn locusposparser(
     args: &Args,
     realspecies: &Species,
-    blastpresent: bool,
 ) -> std::io::Result<(Vec<LocusInfos>, Option<Vec<Blastmatch>>, String)> {
     let mut records = Vec::new();
     if let Some(arg) = &args.locuspos {
@@ -442,7 +451,7 @@ fn locusposparser(
             .filter(|p| p.contig.is_none())
             .collect::<Vec<&mut FakeLocusinfo>>(),
     ) {
-        (Some(_), b) if !b.is_empty() && blastpresent => {
+        (Some(_), b) if !b.is_empty() => {
             let (locus, blast, release4) = locusallposition(realspecies, args)?;
             release = release4;
             b.into_iter().for_each(|p| {
@@ -456,13 +465,7 @@ fn locusposparser(
             });
             locusrecord.1 = Some(blast);
         }
-        (Some(_), b) if !b.is_empty() && !blastpresent => {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "Cannot perform automatic detection without BLAST. Please provide position."
-                    .to_string(),
-            ));
-        }
+
         (None, b) if !b.is_empty() => {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -1154,17 +1157,12 @@ where
 /// Handles the `find` sub-command: writes the resolved locus positions, generates a gene list
 /// via BLAST, and optionally creates a light BAM file.
 fn findanalyse(
-    blastpresent: bool,
     blastcheck: &Option<Vec<Blastmatch>>,
     args: &mut Args,
     locus: &[LocusInfos],
     speciesblast: &Species,
     _release: Option<String>,
 ) {
-    if !blastpresent {
-        eprintln!("To find the locus, BLAST must be present");
-        return;
-    }
     if let Err(e) = printnewloc(args, locus) {
         eprintln!("Error setting new locus result: {e}");
         return;
@@ -1280,6 +1278,26 @@ fn getdrawingmaps<'a>(
         }
     }
 }
+fn createnewassembly(mut unbuf: GzDecoder<File>) -> io::Result<Filecrea> {
+    let new_assembly = Filecrea::createtemp(None::<PathBuf>, PathBuf::from_str(".fasta").ok())?;
+    let mut writer = new_assembly.setfile()?;
+    let mut buf = vec![0; 4096];
+    while let Ok(score) = unbuf.read(&mut buf)
+        && score > 0
+    {
+        buf.truncate(score);
+        writer.write_all(&buf)?;
+        buf.resize(4096, 0);
+    }
+    writer.flush()?;
+    faidx::build(new_assembly.getpath()).map_err(|e| {
+        io::Error::new(
+            InvalidFilename,
+            format!("Cannot create index, error is {e}"),
+        )
+    })?;
+    Ok(new_assembly)
+}
 /// Entry point of the program. Parses arguments, validates inputs, processes each locus
 /// (read counting, graph generation, gene analysis, allele validation), and writes all outputs.
 fn main() -> ExitCode {
@@ -1304,6 +1322,29 @@ fn main() -> ExitCode {
     if args.nointernet.is_none() && !args.noversioncheck {
         checknewversion();
     }
+    let _newassembly = if let Some(unbuf) = args
+        .assembly
+        .as_ref()
+        .and_then(|b| File::open(b).map(flate2::read::GzDecoder::new).ok())
+        && unbuf.header().is_some()
+    {
+        eprintln!(
+            "You have provided a GZ assembly, generating a decompressed assembly and index for analysis in the tmp folder."
+        );
+        match createnewassembly(unbuf) {
+            Ok(a) => {
+                args.assembly = Some(a.getpath().to_path_buf());
+                args.assemblyindex = None;
+                Some(a)
+            }
+            Err(e) => {
+                eprintln!("Error setting assembly: {e}. Exiting.");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
     if !args.lowmemory
         && let Some(b) = available_memory()
         && b < 12_usize.saturating_mul(10_usize.saturating_pow(6))
@@ -1318,7 +1359,7 @@ fn main() -> ExitCode {
     let firstinstant = Instant::now();
     let speciesblast = match args.nointernet.as_ref() {
         Some(_) => Species::newunchecked(&args.species),
-        None => match Species::new(&args.species) {
+        None => match Species::new(&args.species, &args.email) {
             Ok(a) => a,
             Err(e) => {
                 eprintln!("Species {} has failed: {e}", args.species);
@@ -1334,11 +1375,7 @@ fn main() -> ExitCode {
             .getid()
             .map_or("Unknown".to_string(), |f| f.to_string())
     );
-    let blastpresent = !args.noblast && checkifblastpresent();
-    if !blastpresent {
-        eprintln!("BLAST is not found and won't be used, some analysis won't be performed.");
-        args.nosubmit = true;
-    }
+
     //Get locus, geneloc and outputdir, print errors if we have
     let outputdir = match checklocusandoutput(&args) {
         Ok(a) => a.clone(),
@@ -1347,14 +1384,13 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let (mut locus, mut blastcheck, releaseversion) =
-        match locusposparser(&args, &speciesblast, blastpresent) {
-            Err(f) => {
-                eprintln!("Error locus parser: {f}");
-                return ExitCode::FAILURE;
-            }
-            Ok(b) => b,
-        };
+    let (mut locus, mut blastcheck, releaseversion) = match locusposparser(&args, &speciesblast) {
+        Err(f) => {
+            eprintln!("Error locus parser: {f}");
+            return ExitCode::FAILURE;
+        }
+        Ok(b) => b,
+    };
     let mut releaseversion = if releaseversion.trim().is_empty() {
         None
     } else {
@@ -1369,7 +1405,6 @@ fn main() -> ExitCode {
     locus.sort_unstable();
     if args.command == Command::Find {
         findanalyse(
-            blastpresent,
             &blastcheck,
             &mut args,
             &locus,
@@ -1546,7 +1581,7 @@ fn main() -> ExitCode {
                         (b, None)
                     }
                     Ok(b) => {
-                        if args.assembly.as_ref().is_some() && blastpresent {
+                        if args.assembly.is_some() {
                             println!("Blasting gene list");
                             let geneinfo: Vec<GeneInfos> =
                                 b.iter().map(|f| f.clone().into()).collect();
@@ -1584,7 +1619,7 @@ fn main() -> ExitCode {
                 }
             } else {
                 //We have an assembly
-                if args.assembly.is_some() && blastpresent {
+                if args.assembly.is_some() {
                     let data = match generategenelist(
                         blastcheck.as_ref(),
                         &speciesblast,
@@ -1659,7 +1694,7 @@ fn main() -> ExitCode {
     }
     #[cfg(feature = "pileup")]
     if args.pileup
-        && let Err(e) = commandlinepileup(&speciesblast, &args, &locus)
+        && let Err(e) = printpileup(&speciesblast, &args, &locus)
     {
         eprintln!("Error setting pileup: {e}");
     }
@@ -2033,14 +2068,29 @@ fn generategeneinfos(
     args: &Args,
     gene: &mut GeneInfos,
 ) -> io::Result<(GeneInfosFinish, BTreeMap<Position, Posread>)> {
+    generategeneinfos_with_filter(args, gene, filterread)
+}
+
+fn generategeneinfos_with_filter<F>(
+    args: &Args,
+    gene: &mut GeneInfos,
+    filter: F,
+) -> io::Result<(GeneInfosFinish, BTreeMap<Position, Posread>)>
+where
+    F: Fn(&Args, &bam::Record) -> bool,
+{
     let mut lock = io::stdout().lock();
     let mut reader =
         getreaderoffile(args).map_err(|e| io::Error::new(io::ErrorKind::BrokenPipe, e))?;
-    let (mut reads, mut readsfull, mut reads100, mut reads100m, mut realreads100m, mut phredscore) =
-        (0, 0, 0, 0, 0f32, Vec::new());
+    let (mut reads, mut readsfull, mut reads100, mut reads100m, mut realreads100m) =
+        (0, 0, 0, 0, 0f32);
     //O position is exclusive
     let genegenericrange =
         gene.getpositionstart().getzbasedpos()..gene.getpositionend().getobasedpos();
+    let mut phredscore: BTreeMap<i64, Vec<u8>> = genegenericrange
+        .clone()
+        .map(|position| (position as i64, Vec::new()))
+        .collect();
     let mut hash = {
         //As gene start is 1-ranged, put it as 0-range with -1. End is exclusive so -1/+1 = 0
         let mut hash: BTreeMap<Position, Posread> = BTreeMap::new(); //Match and full match and total
@@ -2071,12 +2121,42 @@ fn generategeneinfos(
                 eprintln!("Error with read skipped: {e}");
                 continue;
             }
-            Ok(_) if !filterread(args, &record) => continue,
+            Ok(_) if !filter(args, &record) => continue,
             Ok(()) => (),
         }
         empty = false;
         reads += 1;
         record.cache_cigar();
+        for (read_range, ref_range, cigar) in record.aligned_block_pairs_cigar() {
+            match cigar {
+                Cigar::Match(_) | Cigar::Equal(_) | Cigar::Diff(_) => {
+                    for (read_pos, ref_pos) in read_range.zip(ref_range) {
+                        if let Some(scores) = phredscore.get_mut(&ref_pos) {
+                            let quality = record
+                                .qual()
+                                .get(usize::try_from(read_pos).unwrap_or_default())
+                                .copied()
+                                .unwrap_or(u8::MAX);
+                            scores.push(quality);
+                        }
+                    }
+                }
+                Cigar::Del(_) | Cigar::RefSkip(_) => {
+                    let read_pos = read_range.start;
+                    for ref_pos in ref_range {
+                        if let Some(scores) = phredscore.get_mut(&ref_pos) {
+                            let quality = record
+                                .qual()
+                                .get(usize::try_from(read_pos).unwrap_or_default())
+                                .copied()
+                                .unwrap_or(u8::MAX);
+                            scores.push(quality);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         let (refstart, refend) = match (
             u64::try_from(record.reference_start()),
             u64::try_from(record.reference_end()),
@@ -2173,6 +2253,61 @@ fn generategeneinfos(
         ) {
             readsfull += 1;
         }
+        let mut aligned = record.aligned_pairs();
+        let realstart = aligned.find(|p| {
+            //>= instead of = allows to get PHRED score assigned also to reads where there is indels, from the last matched position
+            p.last()
+                >= Some(
+                    &gene
+                        .getpositionstart()
+                        .getzbasedpos()
+                        .try_into()
+                        .unwrap_or(i64::MAX),
+                )
+        });
+        let realend = aligned.find(|p| {
+            p.last()
+                >= Some(
+                    &gene
+                        .getpositionend()
+                        .getzbasedpos()
+                        .try_into()
+                        .unwrap_or(i64::MAX),
+                )
+        });
+        let fscore = if let (Some(Some(start)), Some(Some(end))) = (
+            realstart.map(|p| p.first().copied()),
+            realend.map(|p| p.first().copied()),
+        ) {
+            let newphredscore = record
+                .qual()
+                .iter()
+                .skip(start.try_into().unwrap_or_default())
+                .take(
+                    end.saturating_sub(start)
+                        .saturating_add(1)
+                        .try_into()
+                        .unwrap_or_default(),
+                )
+                .copied()
+                .collect::<Vec<u8>>();
+            let avgscore = newphredscore
+                .iter()
+                .sorted_unstable()
+                .filter(|a| **a > 0u8 && **a != u8::MAX) //u8::MAX is undefined quality
+                .nth(newphredscore.len() / 2);
+            //Ponderation based on average quality of a read at a gene position
+            (match avgscore {
+                Some(0..=10) | None => 0,
+                Some(11..=20) => 1,
+                Some(21..=30) => 3,
+                Some(31..=40) => 7,
+                Some(41..=50) => 9,
+                Some(51..) => 10,
+            }) as f32
+        } else {
+            0f32
+        };
         if !args.force
             && let Some(aligned) = iterblock(&record)
         {
@@ -2191,59 +2326,7 @@ fn generategeneinfos(
                 .into_iter()
                 .any(|p| validrange(p, gene.getpositionstart(), gene.getpositionend()))
             {
-                let mut aligned = record.aligned_pairs();
-                let realstart = aligned.find(|p| {
-                    p.last()
-                        == Some(
-                            &gene
-                                .getpositionstart()
-                                .getobasedpos()
-                                .try_into()
-                                .unwrap_or(i64::MAX),
-                        )
-                });
-                let realend = aligned.find(|p| {
-                    p.last()
-                        == Some(
-                            &gene
-                                .getpositionend()
-                                .getobasedpos()
-                                .try_into()
-                                .unwrap_or(i64::MAX),
-                        )
-                });
-                if let (Some(Some(start)), Some(Some(end))) = (
-                    realstart.map(|p| p.first().copied()),
-                    realend.map(|p| p.first().copied()),
-                ) {
-                    let newphredscore = record
-                        .qual()
-                        .iter()
-                        .skip(start.try_into().unwrap_or_default())
-                        .take(
-                            end.saturating_sub(start)
-                                .saturating_add(1)
-                                .try_into()
-                                .unwrap_or_default(),
-                        )
-                        .copied()
-                        .collect::<Vec<u8>>();
-                    let minscore = newphredscore
-                        .iter()
-                        .filter(|a| **a > 0u8)
-                        .nth(newphredscore.len() / 2);
-                    //Ponderation based on lowest quality of a read at a gene position
-                    let fscore = match minscore {
-                        Some(0..=10) | None => 0,
-                        Some(11..=20) => 1,
-                        Some(21..=30) => 3,
-                        Some(31..=40) => 7,
-                        Some(41..=50) => 9,
-                        Some(51..) => 10,
-                    } as f32;
-                    phredscore.push(newphredscore);
-                    realreads100m = realreads100m.mul(10f32).add(fscore).div(10f32);
-                }
+                realreads100m = realreads100m.mul(10f32).add(fscore).div(10f32);
                 reads100m += 1;
             }
         }
@@ -2308,6 +2391,7 @@ fn generategeneinfos(
             .unwrap_or(usize::MAX)) as f32)
         .round()
         / 1_000.0;
+    let phredscore = phredscore.into_values().collect::<Vec<Vec<u8>>>();
     let elem = GeneInfosFinish::new(
         gene.clone(),
         reads,
@@ -2789,11 +2873,9 @@ where
     chart
         .draw_series(LineSeries::new(
             hash.iter().enumerate().filter_map(|(index, _)| {
-                let iter = gene.phredscore.getscore();
-                let infos: Vec<&u8> = iter.iter().filter_map(|b| b.get(index)).collect();
-                infos
-                    .get(infos.len() / 2)
-                    .map(|b| (index + 1, min(max, (**b).into())))
+                gene.phredscore
+                    .avgpos(index)
+                    .map(|b| (index + 1, min(max, (b).into())))
             }),
             full_palette::BLUEGREY.mix(0.4).stroke_width(2),
         ))

@@ -4,7 +4,7 @@
 ![GitHub License](https://img.shields.io/github/license/IMGT-CNRS/IMGT_StatAssembly)
 ![GitHub Release](https://img.shields.io/github/v/release/IMGT-CNRS/IMGT_StatAssembly)
 
-IMGT/StatAssembly uses BAM files to assess the quality of the IG/TR loci in assemblies and to validate new alleles.
+IMGT/StatAssembly uses BAM files and assembly FASTA file to localize, identify and assess the quality of the IG/TR loci in assemblies and to validate new alleles.
 
 ## Software information
 
@@ -19,7 +19,7 @@ The script was made by [IMGT&reg; team](https://www.imgt.org#universe) and is pa
 
 ## How to install
 
-You can use the AppImage, the binary or compile from source code.
+You can use the AppImage, the binary, the docker image or compile from source code.
 
 ### Binaries and AppImage
 
@@ -35,7 +35,7 @@ to access the help and all parameters.
 
 - [ ] Install [rust](https://www.rust-lang.org/fr/learn/get-started) if not installed.
 - [ ] Check Rust version `rustc -V`, should be >= 1.93.
-- [ ] Do a `git clone` of the repo and then `cargo build --release` to compile the software or run to run.
+- [ ] Do a `git clone` of the repo, then use `cargo build --release` to compile the software or `cargo run --release` to run it.
 
 Those commands can be put as:
 
@@ -53,7 +53,7 @@ You can use docker to build the software without rust installed:
 docker run --rm -it -v $(pwd)/output:/host doriancoding/imgt-statassembly
 ```
 
-The zip containing the script would be in ``/output`` in current folder.
+The zip containing the script will be copied to `/host` in the current folder.
 
 ## Execution (Test)
 
@@ -65,8 +65,9 @@ binaries/IMGT_StatAssembly_linux_x64_86 --splitfasta --totalread --extractedleng
 
 The list of arguments used in the example (more available in software help):
 
-* ``-f`` is the BAM file with its index (in the same folder) (see [BAM file generation](##generation-of-a-bam-file))
-* ``-s`` is the species
+* ``-f`` is the BAM file with its index (in the same folder) (see [BAM file generation](#generation-of-a-bam-file))
+* ``-s`` is the species (NCBI common name/taxon ID or scientific name)
+* ``-a`` is the assembly in FASTA file (gzipped or not)
 * ``--totalread`` to get read mismatch rate
 * ``--splitfasta`` to split fasta sequence
 * ``-z`` to create a small output BAM file
@@ -77,7 +78,7 @@ The list of arguments used in the example (more available in software help):
 * ``-g`` is the gene list file (see [input file section](#script-input-files-and-data))
 * ``-o`` is the path of the folder to put results (would be created if not existing and overwritten if existing)
 
-The script should last around 30 seconds.
+The script should last around 60 seconds.
 
 > [!NOTE]
 > To get example_files, you need to have git lfs installed and download them. More information on [Git LFS](https://git-lfs.com/).
@@ -92,10 +93,10 @@ The script should last around 30 seconds.
 
 ### Commands
 
-The script has three different command (last argument):
+The script has three different commands (last argument):
 
 - `find` allows to find the IG/TR loci and genes. The assembly (`-a`) must be provided.
-- `analyze` allows the analysis of IG/TR loci and genes.
+- `analyze` allows the analysis of IG/TR loci and genes. The BAM file (`-f`) must be provided.
 - `full` launches find command then analyze command.
 
 **Software needs network access to access IMGT servers in find and full mode.**
@@ -105,17 +106,8 @@ The script has three different command (last argument):
 By giving the assembly, you can generate the gene list and the locus position. The BAM file is not required for this part only.
 
 ```bash
-binaries/IMGT_StatAssembly_linux_x64_86 --totalread --extractedlength 4772468 -a example_files/assembly.fna -s human -o results/ find
+binaries/IMGT_StatAssembly_linux_x64_86 --totalread --extractedlength 4772468 -a example_files/assembly.fasta -s human -o results/ find
 ```
-
-#### Generation of assembly index
-
-The script will fail if the assembly is not indexed. To index it, use samtools:
-
-```console
-samtools faidx assembly.fasta
-```
-
 ### Analyze
 
 * The BAM file (-f) from analysis and its index, the presence of a cigar with `=`/`X` (match; substitution), a MD tag or a cs tag is recommended. *Some analysis won't be available without it*. The use of HiFi reads should be preferred as short or noisy reads might give confusing results.
@@ -155,16 +147,16 @@ The rest is ***case sensitive***. You can only have one alternate per primary (t
 The contig name has to match reference ID, start and end should match SAM regions (1-based position). *If start is greater than end, the locus would be considered reverse*.
 *You can use [IMGT&reg; description](https://www.imgt.org/IMGTrepertoire/LocusGenes/#h1_11) or [IMGT/LIGM-Motif](https://imgt.org/ligmotif/) to identify the locus position as well as analyze part of the software*.
 
-* (Optional). if the find analysis is not performed. A CSV file (-g) containing gene position on the chromosome (optional). ***Header must be preserved***, quotes are escape characters:
+* (Optional). if the find analysis is not performed. A CSV file (-g) containing gene position on the chromosome. ***Header must be preserved***, quotes are escape characters:
 
 ```csv
-"gene","chromosome","strand","start","end"
-"IGHA1","NC_060938.1","minus","99976277","99980553"
-"IGHA2","NC_060938.1","minus","99837189","99841426"
-"IGHD","NC_060938.1","minus","100108615","100117138"
+"gene","chromosome","start","end","strand"
+"IGHA1","NC_060938.1","99976277","99980553","minus"
+"IGHA2","NC_060938.1","99837189","99841426","minus"
+"IGHD","NC_060938.1","100108615","100117138","minus"
 ```
 
-Strand can be 0 or 1 (reverse), + or - (reverse), plus or minus (reverse). Strand is related to the chromosome.
+Strand can be `0`, `+`, `plus`, `forward`, or `fwd` for the forward strand, and `1`, `-`, `minus`, `reverse`, or `rev` for the reverse strand. Strand is related to the chromosome.
 Chromosome, start and end should be 1-based position. *Start should be less than end (else start and end are swapped without changing the strand)*.
 
 Example in test files.
@@ -183,7 +175,7 @@ To generate the BAM file used in the analysis, you can follow the steps given be
 
 * Download the assembly of T2T-CHM13v2.0 from [NCBI website](https://www.ncbi.nlm.nih.gov/datasets/genome/GCF_009914755.1/) named as assembly.fasta.
 * Download HiFi reads of T2T-CHMv2.0 from [NCBI SRA](https://www.ncbi.nlm.nih.gov/sra/?term=SRX789768*+CHM13) and keep their SRA names. Or execute ``/bin/bash example_files/download.sh``.
-* Install dependancies if not existing
+* Install dependencies if not existing
 
 ```console
 # apt install minimap2 samtools
@@ -228,7 +220,7 @@ The BAM file as a result is different from the BAM in example_folder as it is re
 ## Output
 
 The expected output from execution with test files is present in `example_files/results/`.
-Submission to IMGT&reg; from the software is not currently implemented and the `--nosubmit` flag is a noop.
+Submission support is present in the software, but it is currently blocked on the server: `askforsubmission` returns early when the server returns a client error (see `src/submissions.rs`). It may be unlocked in the future. The `--nosubmit` flag disables submission locally.
 
 ### Description of generated file in example folder
 
@@ -240,24 +232,29 @@ For each assembly (in the graph named readresult.png) and for each allele (if ap
 <details>
 <summary>Description</summary>
 
+***Some files are prefixed with species, locus, chromosome and haplotype information, only the last part of the name is indicated below:***
+
 - *break.txt* lists where breaks are present. Breaks represents positions where less than x reads are covering this position (default: 3, parameter: `breaks`).
-- *mismatchresult.txt* shows two graphs.
+- *mismatchresult.png* shows two graphs.
   - The first graph shows the PHRED quality score (`rgb(0, 0, 0)` (black) curve) with the legend on the right axis. The rate of mismatches (`rgb(126, 87, 194)`) and misalign (`rgb(239, 83, 80)`) is also shown for each position with the legend on the left axis. A misalign is a read that has an indel at this position and a mismatch a read with a substitution.
   - The bottom graph shows the number of mismatch rate for all reads which alignment cover the position indicated (`rgb(255, 171, 145)`).
-- *readresult.png* shows over the locus (position on the chromosome and on the locus displayed) the number of reads based on their quality score, as well as secondary, supplementary, mean coverage and overlapping alignments. The number of breaks and the number of reads with soft clips is displayed as red bars and black bars at the bottom panel if existing.
+- *readresult.png* shows over the locus (position on the chromosome and on the locus displayed) the number of reads based on their quality score, as well as secondary, supplementary, mean coverage and overlapping alignments. The number of breaks and the number of reads with soft clips is displayed as red bars and black bars at the bottom panel if existing. The dark background indicates the minimum and maximum number of overlapping reads accepted for IMGT criteria.
 - *positionresult.csv* lists all the information of both graphs. However mismatches and misalign represents a number and not a rate as in the graph. The rate could be recalculated by dividing with the sum of reads in the column map60,map1 and map0.
 - If gene list is provided:
   - *allele_confidence.csv*: List all suspicious (shown as ! in Excel and `rgb(239, 83, 80)` on charts) and warning positions (shown as ~ in Excel and `rgb(255, 183, 77)` on charts). By default:
     - Warning positions (`rgb(255, 183, 77)`) are positions where less than x reads (parameter: `minreads` default 10) are present and/or the rate of reads matching the base compared to the number of reads present at this position is above the suspicious position rate and below the threshold (parameter: `percentwarning` default 0.8).
     - Suspicious positions (`rgb(239, 83, 80)`) are positions where the rate of reads matching the base compared to the number of reads present at this position is less than the threshold (parameter: `percentalerting` default 0.6).
-  - A folder `gene_primary` and/or `gene_alternate` containing a graph for each gene, with number of total reads for each position (total reads), reads without indels (sequence match) and sequence match. The number of reads that covers the entire region with 100% match are displayed with the `rgb(0, 0, 0)` (black) curve. The average ratio of soft clips is also shown (black histogram). The number of real reads based on the phred score is also shown with the `rgb(121, 85, 72)` (brown) curve. Phred score is displayed at the lower panel.
-  - *geneanalysis.csv*: List all genes, their chromosome, strand, start and end. It displays the average read coverage (the ratio of the average length of the reads covering this zone compared to the length of the given region), the number of reads on this region. Then for each position, the number of reads in total with the number of reads with identical sequence (=), ones with substitutions (X) and ones with deletions (D) or insertions (I) and the ratio of reads with soft clips at that position (S). Readsfull column counts the number of reads spanning the entire region, whereas reads100 and reads100m shows respectively the number of reads matching without indels or with perfect match the full region. Realreads100m is a score of perfect match reads based on their phred score. Coveragex shows how much position are covered by at least x reads (default: 10, parameter: `coverage`).
+  - A folder `gene_primary` and/or `gene_alternate` containing a graph for each gene, with number of total reads for each position (total reads), reads without indels (sequence match) and sequence match. The number of reads that covers the entire region with 100% match are displayed with the `rgb(0, 0, 0)` (black) curve. The average ratio of soft clips is also shown (black histogram). The number of real reads based on the phred score is also shown with the `rgb(121, 85, 72)` (brown) curve, as well as reads with an insertion with another `rgb(0, 0, 0)` (black) curve. Phred score is displayed at the lower panel.
+  - *geneanalysis.csv*: List all genes, their chromosome, strand, start and end. It displays the average read coverage (the ratio of the average length of the reads covering this zone compared to the length of the given region), the number of reads on this region. Then for each position, the number of reads in total with the number of reads with identical sequence (=), ones with substitutions (X) and ones with deletions (D) or insertions (I) and the number of reads with soft clips at that position (S). Readsfull column counts the number of reads spanning the entire region, whereas reads100 and reads100m shows respectively the number of reads matching without indels or with perfect match the full region. Realreads100m is a score of perfect match reads based on their phred score. Coveragex shows how much position are covered by at least x reads (default: 10, parameter: `coverage`).
 - *newloc.csv*: contains locus information with status (Accepted/Rejected).
-- *sequence.fasta.gz*: contains extracted sequence of all identified loci (compressed).
+- *sequence.fasta.gz*: contains extracted sequence of all identified loci (compressed). If ``splitfasta`` is activated, all loci are split in different files.
 - *alleles.bed*: list of identified alleles in a BED format.
 - *validatedalleles.csv*: contains the list of all alleles (with their closest IMGT/GENE-DB match) that are validated, as well as their locus.
 - *allallelesblast.csv*: contains the list of all alleles (with their closest IMGT/GENE-DB match) whatever their status.
-- **genelist_new.csv*: gives a gene list for all loci (if not provided) based on closest IMGT/GENE-DB match. It does not provide gene status which is in ``gene_analysis.csv``.
+- **genelist_new.csv*: gives a gene list for all loci and their status.
+- *outlight.bam*: contains the BAM file truncated to have only the identified or extracted loci of IG/TR if `-z` is activated.
+- *potentialbornes.csv*: contains the list of IG/TR identified gene bornes.
+- A folder (pileup) contains all the pileup if `-p` was activated.
 
 For each read matching perfectly the gene, a score is assigned. The sum is the realreads100m score. The score is rounded in the graph. This score is the average PHRED score quality of the read at the gene position:
 
@@ -296,6 +293,8 @@ If you use IMGT/StatAssembly in your work, please cite the article related to th
 > Gaoussou Sanou, Guilhem Zeitoun, Taciana Manso, Milad Eidi, François Grand, Anjana Kushwaha, Myriam Croze, Chahrazed Debbagh, Axel Vaillant, Maria Georga, Ariadni Papadaki, Ifigeneia Sideri, Shamsa Batool, Turkan Samadova, Joumana Jabado-Michaloud, Géraldine Folch, Véronique Giudicelli, Patrice Duroux, Sofia Kossida
 > *Nucleic Acids Research;*, gkaf1024, [https://doi.org/10.1093/nar/gkaf1024](https://doi.org/10.1093/nar/gkaf1024)
 
+Please also indicate the name DOI of the version you have used. All releases are followed on Zenodo and follow [Versioning](README.md#versioning). You can access all DOI on Zenodo: https://doi.org/10.5281/zenodo.23363622.
+
 ### Versioning
 
 Versions will follow [Semantic Versioning 2.0.0 (SemVer)](https://semver.org/).
@@ -308,7 +307,7 @@ Thanks to [Christophe Klopp](https://www.researchgate.net/profile/Christophe-Klo
 
 Authors: Guilhem Zeitoun and IMGT&reg; team.
 
-IMGT/StatAssembly - &copy; Copyright 2025-2026. IMGT&reg;, IGH, Univ Montpellier, CNRS, Montpellier, France.
+IMGT/StatAssembly - &copy; Copyright 2025-2027. IMGT&reg;, IGH, Univ Montpellier, CNRS, Montpellier, France.
 
 The software is licensed under the [EUPL](https://interoperable-europe.ec.europa.eu/collection/eupl/eupl-text-eupl-12) (European Union Public Licence) v1.2.
 
@@ -318,7 +317,7 @@ The [Rust crab](https://www.rustacean.net/) is under [CC0 1.0 Universal](https:/
 
 ## Memory consumption
 
-The script tries to use as less memory as possible. However the memory consumption depends on the use of rmmap and BLAST and if locus and gene position were provided. Here is a memory graph for example file when locus and genes are provided, it does not count BLAST memory consumption:
+The script tries to use as less memory as possible. However the memory consumption depends on the use of rammap and LOSAT and if locus and gene position were provided. Here is a memory graph for example file when locus and genes are provided, it does not count LOSAT memory consumption:
 ![Memory consumption](/images/memory_example.png)
 And when there are not provided (arg ``--lowmemory`` set):
 ![Memory consumption](/images/memory.png)

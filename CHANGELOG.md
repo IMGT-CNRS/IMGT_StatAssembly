@@ -1,3 +1,10 @@
+## v[2.4.0] - 2026-12-31
+
+- Allow GZ file for assembly and fix PHRED score calculations
+- Use LOSAT instead of BLAST and extended-htslib instead of samtools. No external dependancies are now needed.
+- Can provide email for NCBI APIs and follow-up.
+- Addition of AGENTS.md.
+
 ## v[2.3.1] - 2026-12-20
 
 - Allow no internet parameters

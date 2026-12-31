@@ -22,15 +22,15 @@
 
 #![deny(clippy::unwrap_used)]
 #![deny(clippy::expect_used)]
-use crate::identification::{downloadmotifs, downloadref, fileforce, retainbestmatch};
+use crate::identification::{
+    downloadmotifs, downloadref, fileforce, is_best_match, retainbestmatch,
+};
 use crate::r#struct::{
-    Args, Blast, Blastcalc, Blastlevel, Blastmatch, Filecrea, GeneInfos, Genehit, Locus,
+    Args, Blast, Blastcalc, Blastlevel, Blastmatch, Email, Filecrea, GeneInfos, Genehit, Locus,
     LocusInfos, Name, Newfasta, Position, Positionstrand, ProgressReader, Seqresult, Species,
     Strand, safestring,
 };
-use crate::{
-    EMAIL, NAME, PHYLUMLIMIT, TIMEOUT_IN_MN, VERSION, getassemblyreader, getreaderoffile, givename,
-};
+use crate::{NAME, PHYLUMLIMIT, VERSION, getassemblyreader, getreaderoffile, givename};
 use bio::io::fasta;
 use extended_htslib::bam::ext::BamRecordExtensions;
 use extended_htslib::bam::index::Type;
@@ -55,7 +55,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::slice;
 use std::str::FromStr;
-use std::thread::{self, available_parallelism, sleep};
+use std::thread::{available_parallelism, sleep};
 use std::{
     env::{self},
     error::Error,
@@ -63,7 +63,6 @@ use std::{
     io::{self, BufRead, BufReader, ErrorKind, Read as _},
     ops::{Not, RangeInclusive},
     path::Path,
-    process::{Command, Stdio},
     time::Duration,
 };
 use strum::IntoEnumIterator;
@@ -74,7 +73,7 @@ lazy_static! {
     reqwest::blocking::Client::builder()
         .connect_timeout(Duration::new(15, 0))
         .timeout(Duration::new(600, 0))
-        .user_agent(format!("IMGT/StatAssembly version {}", VERSION))
+        .user_agent(format!("{} version {}", NAME.as_str(), VERSION))
         .referer(false)
         .tls_version_min(tls::Version::TLS_1_2)
         .https_only(true)
@@ -319,23 +318,7 @@ where
         })
         .is_ok_and(|f| f) //Check f is true meaning the file was created in the last 7 days. Ok(false) must return false
 }
-/// Checks that the `blastn` executable is available in PATH and runs successfully.
-pub(crate) fn checkifblastpresent() -> bool {
-    println!("Detect if BLAST is operating.");
-    let command = Command::new("blastn")
-        .arg("-version")
-        .stdout(Stdio::null())
-        .stdin(Stdio::null())
-        .status()
-        .is_ok_and(|f| f.success());
-    if !command {
-        eprintln!("BLAST was not found or has failed. Check if present in PATH.");
-        false
-    } else {
-        println!("BLAST is working. Continuing.");
-        true
-    }
-}
+
 /// Retains only BLAST hits overlapping one of the given locus regions on the same contig.
 pub(crate) fn positionfiltering<T>(locus: &[LocusInfos], blast: &mut Vec<T>)
 where
@@ -651,7 +634,7 @@ pub(crate) fn matchmotif(
             ));
         }
     };
-    let mut blast: Vec<Blast> = match blastcommand(
+    let mut blast: Vec<Blast> = match losatcommand(
         reference,
         subject.to_path_buf().into(),
         Blastlevel::Megablast,
@@ -729,7 +712,7 @@ pub(crate) fn genesblast(
                 ));
             }
         };
-    let mut blast = match blastcommand(reference, name, Blastlevel::default()) {
+    let mut blast = match losatcommand(reference, name, Blastlevel::default()) {
         Ok(b) => b,
         Err(e) => {
             return Err(io::Error::new(ErrorKind::InvalidData, e));
@@ -844,8 +827,105 @@ fn checknospaceinheaderandvalidseq(
     }
     Ok(())
 }
-/// Runs `blastn` between a reference and a subject file and parses the tabular output into `Blast` records.
-pub(crate) fn blastcommand<T>(
+const BLAST_OUTFMT: &str = "6 qseqid sseqid qstart qend sstart send qlen length pident gaps sseq";
+
+/// Runs a LOSAT BLASTN search and returns its tabular report.
+pub(crate) fn losat_blast_report(
+    reference: &Path,
+    subject: &Path,
+    blastlevel: &Blastlevel,
+) -> io::Result<Vec<u8>> {
+    let query_bytes = fs::read(reference)?;
+    let subject_bytes = fs::read(subject)?;
+    let query_records = losat::api::read_fasta(
+        losat::api::Program::Blastn,
+        losat::api::Role::Query,
+        &query_bytes,
+    )
+    .map_err(|e| io::Error::new(ErrorKind::InvalidData, e.to_string()))?;
+    let subject_records = losat::api::read_fasta(
+        losat::api::Program::Blastn,
+        losat::api::Role::Subject,
+        &subject_bytes,
+    )
+    .map_err(|e| io::Error::new(ErrorKind::InvalidData, e.to_string()))?;
+    let task = match blastlevel {
+        Blastlevel::Megablast => "megablast",
+        Blastlevel::Normal => "blastn",
+        Blastlevel::Minimum => "blastn-short",
+    };
+    let word_size = blastlevel.as_word_size().to_string();
+    let max_target_seqs = blastlevel.as_max_matches().to_string();
+    let max_hsps = blastlevel.as_hsps().to_string();
+    let config = Filecrea::createtemp(None, Some("losat.conf"))?;
+    fs::write(config.getpath(), "[NCBI]\nDONT_USE_NCBIRC=1\n")?;
+    let config_path = config.getpath().to_string_lossy().into_owned();
+    let search = losat::api::validate(
+        losat::api::Program::Blastn,
+        &[
+            "-perc_identity",
+            "75",
+            "-task",
+            task,
+            "-word_size",
+            word_size.as_str(),
+            "-max_target_seqs",
+            max_target_seqs.as_str(),
+            "-max_hsps",
+            max_hsps.as_str(),
+            "-conffile",
+            config_path.as_str(),
+        ],
+    )
+    .map_err(|e| io::Error::new(ErrorKind::InvalidData, e.to_string()))?;
+    let reference_name = reference.to_string_lossy();
+    let subject_name = subject.to_string_lossy();
+    let inputs = losat::api::Inputs::new(&query_records, &subject_records)
+        .named(reference_name.as_ref(), subject_name.as_ref());
+    let bar = getprogressbarspinundefined()?;
+    bar.set_message("LOSAT search is running. Please wait.");
+    let outcome = losat::api::run_collect(&search, inputs, &[BLAST_OUTFMT]).map_err(|e| {
+        bar.abandon();
+        io::Error::new(ErrorKind::InvalidData, e.to_string())
+    })?;
+    io::stderr().write_all(&outcome.diagnostics)?;
+    bar.finish_with_message("LOSAT search finished. Parsing.");
+    Ok(outcome
+        .reports
+        .into_iter()
+        .next()
+        .map_or_else(Vec::new, |report| report.bytes))
+}
+
+fn parse_blast_report(report: &[u8]) -> Vec<Blast> {
+    let reader = io::Cursor::new(report);
+    let mut csv = csv::ReaderBuilder::new()
+        .delimiter(b'\t')
+        .comment(Some(b'#'))
+        .has_headers(false)
+        .from_reader(reader);
+    let mut result: Vec<Blast> = Vec::new();
+    for record in csv.deserialize::<Blast>() {
+        if let Ok(mut r) = record {
+            if r.sstart > r.send {
+                (r.sstart, r.send, r.complement) = (r.send, r.sstart, Strand::Minus)
+            } else {
+                r.complement = Strand::Plus;
+            }
+            if is_best_match(&r) {
+                result.push(r);
+            }
+        } else if let Err(r) = record {
+            eprintln!("Error parsing line. Error is: {r}.");
+            continue;
+        }
+    }
+    retainbestmatch(&mut result);
+    result
+}
+
+/// Runs LOSAT between a reference and a subject file and parses the tabular output into `Blast` records.
+pub(crate) fn losatcommand<T>(
     reference: T,
     subject: T,
     blastlevel: Blastlevel,
@@ -868,116 +948,14 @@ where
             "Subject file was not found",
         ));
     }
-    let reference = &format!("{}", refpath.display());
-    let subject = &format!("{}", subpath.display());
-    let output = Filecrea::createtemp(None::<&Path>, None::<&Path>)?;
-    let outputpath = &format!("{}", output.getpath().display());
-    let mut command = Command::new("blastn")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .args([
-            "-query",
-            reference,
-            "-subject",
-            subject,
-            "-perc_identity",
-            "75",
-            "-out",
-            outputpath,
-            "-word_size",
-            blastlevel.as_word_size().to_string().as_str(),
-            "-max_target_seqs",
-            blastlevel.as_max_matches().to_string().as_str(),
-            "-max_hsps",
-            blastlevel.as_hsps().to_string().as_str(),
-            "-outfmt",
-            "6 qseqid sseqid qstart qend sstart send qlen length pident gaps sseq",
-        ])
-        .spawn()?;
-    let bar = getprogressbarspinundefined()?;
-    bar.set_message(format!(
-        "External BLAST has been launched with id {}. Please wait.",
-        command.id()
-    ));
-    bar.enable_steady_tick(Duration::from_millis(800));
-    let threadoutput = thread::spawn(move || {
-        let mut time = 0;
-        while time < TIMEOUT_IN_MN.saturating_mul(60) {
-            if !command.try_wait().is_ok_and(|f| f.is_none()) {
-                return command.wait_with_output().map(Some);
-            }
-            sleep(Duration::new(1, 0));
-            time += 1;
-        }
-        command.kill().map(|_| None)
-    })
-    .join();
-    let threadoutput = threadoutput.map_err(|_| io::Error::from(ErrorKind::BrokenPipe))?;
-    let mut result: Vec<Blast> = Vec::new();
-    {
-        match threadoutput {
-            Err(e) => {
-                bar.abandon();
-                return Err(io::Error::new(
-                    ErrorKind::BrokenPipe,
-                    format!("BLAST has failed. Error is {}", e),
-                ));
-            }
-            Ok(None) => {
-                bar.abandon();
-                return Err(io::Error::new(
-                    ErrorKind::ConnectionAborted,
-                    "BLAST has timeout. Please retry later.".to_string(),
-                ));
-            }
-            Ok(Some(b)) if !b.status.success() => {
-                bar.abandon();
-                return Err(io::Error::new(
-                    ErrorKind::BrokenPipe,
-                    format!(
-                        "BLAST has failed. Errorcode is {}. Error is {}",
-                        b.status,
-                        String::from_utf8_lossy(&b.stderr)
-                    ),
-                ));
-            }
-            Ok(Some(_)) => {
-                bar.finish_with_message("BLAST has been done. Parsing.");
-                let file = output.getfile()?;
-                let reader = BufReader::new(file);
-                let mut csv = csv::ReaderBuilder::new()
-                    .delimiter(b'\t')
-                    .comment(Some(b'#'))
-                    .has_headers(false)
-                    .from_reader(reader);
-                for record in csv.deserialize::<Blast>() {
-                    if let Ok(mut r) = record {
-                        if r.sstart > r.send {
-                            (r.sstart, r.send, r.complement) = (r.send, r.sstart, Strand::Minus)
-                        } else {
-                            r.complement = Strand::Plus;
-                        }
-                        result.push(r);
-                    } else if let Err(r) = record {
-                        eprintln!("Error parsing line. Error is: {r}.");
-                        continue;
-                        //return Err(io::Error::new(ErrorKind::InvalidData, r.to_string()));
-                    }
-                    if result.len().is_multiple_of(100) {
-                        retainbestmatch(&mut result); //Already reduce size of BLAST match
-                    }
-                }
-                retainbestmatch(&mut result);
-            }
-        };
-    };
-    drop(output);
-    Ok(result)
+    let report = losat_blast_report(refpath, subpath, &blastlevel)?;
+    Ok(parse_blast_report(&report))
 }
+
 /// Returns rank, name and id
 pub(crate) fn getspeciesfromncbi<T>(
     client: &reqwest::blocking::Client,
+    email: &Email,
     species: &T,
 ) -> Result<(String, String, usize), Box<dyn Error>>
 where
@@ -993,7 +971,7 @@ where
                 ("db", "taxonomy"),
                 ("term", species),
                 ("tool", NAME.as_str()),
-                ("email", EMAIL),
+                ("email", email.getemail().as_ref()),
                 ("format", "xml"),
             ])
             .send()?;
@@ -1046,7 +1024,7 @@ where
             ("db", "taxonomy"),
             ("id", &format!("{id}")),
             ("tool", NAME.as_str()),
-            ("email", EMAIL),
+            ("email", email.getemail().as_ref()),
             ("format", "xml"),
         ])
         .send()?;
