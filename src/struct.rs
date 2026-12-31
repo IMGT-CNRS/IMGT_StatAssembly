@@ -21,11 +21,11 @@
 //!
 
 use crate::submissions::{
-    REQUESTCLIENT, getchromosomefromblast, getlabelfromblast, getpositionfromblast,
+    REQUESTCLIENT, VQUESTLINK, getchromosomefromblast, getlabelfromblast, getpositionfromblast,
     getspeciesfromncbi,
 };
 use crate::{
-    ALERTPERC, DELIMITERFASTA, MATCHREADS, MIN_PHREDSCORE, MIN_READLENGTH, SOFTCLIPRATIO,
+    ALERTPERC, DELIMITERFASTA, EMAIL, MATCHREADS, MIN_PHREDSCORE, MIN_READLENGTH, SOFTCLIPRATIO,
     WARNINGPERC, geneisokay, getassemblyreader, locusisokay,
 };
 use bio::io::fasta;
@@ -37,6 +37,7 @@ use num_traits::{CheckedAdd, CheckedSub, SaturatingAdd, SaturatingSub};
 use plotters::backend::{BitMapBackend, DrawingBackend, SVGBackend};
 use plotters::coord::Shift;
 use plotters::drawing::DrawingArea;
+use regex::regex;
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize, de};
 use serde_with::serde_as;
@@ -180,9 +181,11 @@ pub(crate) struct Args {
     /// Do one analysis after the other; if low memory
     #[arg(long)]
     pub(crate) lowmemory: bool,
-    /// No internet, providing the release for genes
-    #[arg(long, short = 'N')]
+    #[arg(long, short = 'N', help = format!("No internet, providing the release for genes accessible from IMGT: {}",VQUESTLINK.as_str()))]
     pub(crate) nointernet: Option<PathBuf>,
+    /// Provide email for NCBI APIs
+    #[arg(long, short = 'e', default_value = EMAIL)]
+    pub(crate) email: Email,
 }
 /// Set position and strand
 pub(crate) trait Positionstrand {
@@ -221,6 +224,28 @@ pub(crate) trait Positionstrand {
 pub(crate) struct Filecrea {
     file: Filechoice,
     delete: bool,
+}
+/// Email
+#[derive(Clone, Debug)]
+pub(crate) struct Email(String);
+impl FromStr for Email {
+    type Err = io::Error;
+    fn from_str(s: &str) -> std::prelude::v1::Result<Self, Self::Err> {
+        Self::new(s)
+    }
+}
+impl Email {
+    pub(crate) fn new<T: AsRef<str>>(email: T) -> io::Result<Self> {
+        let regexp = regex!("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+        if regexp.is_match(email.as_ref().trim()) {
+            Ok(Email(email.as_ref().trim().to_string()))
+        } else {
+            Err(io::Error::new(InvalidInput, "Invalid email"))
+        }
+    }
+    pub(crate) fn getemail(&'_ self) -> Cow<'_, str> {
+        Cow::Borrowed(&self.0)
+    }
 }
 /// Private enum for Filecreation
 enum Filechoice {
@@ -701,11 +726,11 @@ impl Species {
         }
     }
     /// Creates a new instance.
-    pub(crate) fn new<T>(species: T) -> Result<Self, SpeciesError>
+    pub(crate) fn new<T>(species: T, email: &Email) -> Result<Self, SpeciesError>
     where
         T: AsRef<str>,
     {
-        let (rank, text, id) = match getspeciesfromncbi(&REQUESTCLIENT, &species) {
+        let (rank, text, id) = match getspeciesfromncbi(&REQUESTCLIENT, email, &species) {
             Ok((rank, b, id)) => (rank, b, Some(id)),
             Err(e) => match e.downcast_ref::<io::Error>() {
                 Some(a) if a.kind() == ErrorKind::Unsupported => {
@@ -2733,13 +2758,18 @@ impl Phred {
     }
     /// Get the median quality at a position.
     pub(crate) fn avgpos(&self, pos: usize) -> Option<u8> {
-        let mut score = self.0.get(pos)?.clone();
+        let score = self.0.get(pos)?.clone();
         if score.is_empty() {
             return None;
         }
         let length = score.len();
-        let (_, val, _) = score.select_nth_unstable(length / 2);
-        Some(*val)
+        let val = score
+            .into_iter()
+            .map(|b| if b == u8::MAX { 0 } else { b })
+            .sorted_unstable()
+            .nth(length / 2)
+            .unwrap_or(0);
+        Some(val)
     }
     /// Returns the quality scores for each gene position.
     #[allow(unused)]

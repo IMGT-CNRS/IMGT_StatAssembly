@@ -25,12 +25,7 @@ use extended_htslib::bam::{
 };
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use std::{
-    fs,
-    io::{
-        self,
-        ErrorKind::{BrokenPipe, InvalidInput, NotFound},
-        Write,
-    },
+    io::{self, ErrorKind::InvalidInput, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -52,19 +47,21 @@ pub(crate) fn checksamtools() -> io::Result<()> {
     match output {
         Ok(s) if s.status.success() => Ok(()),
         Ok(s) => Err(io::Error::new(
-            BrokenPipe,
+            io::ErrorKind::BrokenPipe,
             format!(
                 "Samtools command failed. Error is {}",
                 String::from_utf8_lossy(&s.stderr)
             ),
         )),
         Err(e) => Err(io::Error::new(
-            NotFound,
+            io::ErrorKind::NotFound,
             format!("Samtools not found. Error is {}", e),
         )),
     }
 }
 /// Generates one pileup file per locus in `<outdir>/pileups` by calling `samtools mpileup` in parallel.
+#[deprecated]
+#[allow(dead_code)]
 pub(crate) fn commandlinepileup(
     species: &Species,
     args: &Args,
@@ -72,7 +69,7 @@ pub(crate) fn commandlinepileup(
 ) -> io::Result<()> {
     checksamtools()?;
     let path = Path::join(&args.outdir, "pileups");
-    match fs::create_dir(&path) {
+    match std::fs::create_dir(&path) {
         Ok(_) => (),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (), //No alert if folder already exists
         Err(e) => return Err(e),
@@ -174,6 +171,12 @@ pub(crate) fn commandlinepileup(
 /// Generates one pileup file per locus in-process using the extended_htslib pileup engine.
 /// This engine is very slow and SHOULD NOT BE USED IN PRODUCTION.
 pub(crate) fn printpileup(species: &Species, args: &Args, locus: &[LocusInfos]) -> io::Result<()> {
+    let folder = Path::join(&args.outdir, "pileups");
+    match std::fs::create_dir(&folder) {
+        Ok(_) => (),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (), //No alert if folder already exists
+        Err(e) => return Err(e),
+    };
     println!("Generating pileups...");
     let progressbar = getprogressbarclassic(locus.len().try_into().unwrap_or_default());
     let path = args
@@ -185,16 +188,16 @@ pub(crate) fn printpileup(species: &Species, args: &Args, locus: &[LocusInfos]) 
         .map(|loc| {
             let (start, end) = (
                 loc.getpositionstart()
-                    .getzbasedpos()
+                    .getobasedpos()
                     .try_into()
                     .map_err(|e| io::Error::new(InvalidInput, e))?,
                 loc.getpositionend()
-                    .getzbasedpos()
+                    .getobasedpos()
                     .try_into()
                     .map_err(|e| io::Error::new(InvalidInput, e))?,
             );
             let mut file = Filecrea::createfrompath(Path::join(
-                &args.outdir,
+                &folder,
                 PathBuf::from(
                     givename(
                         species,

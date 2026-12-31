@@ -26,11 +26,11 @@ use crate::identification::{
     downloadmotifs, downloadref, fileforce, is_best_match, retainbestmatch,
 };
 use crate::r#struct::{
-    Args, Blast, Blastcalc, Blastlevel, Blastmatch, Filecrea, GeneInfos, Genehit, Locus,
+    Args, Blast, Blastcalc, Blastlevel, Blastmatch, Email, Filecrea, GeneInfos, Genehit, Locus,
     LocusInfos, Name, Newfasta, Position, Positionstrand, ProgressReader, Seqresult, Species,
     Strand, safestring,
 };
-use crate::{EMAIL, NAME, PHYLUMLIMIT, VERSION, getassemblyreader, getreaderoffile, givename};
+use crate::{NAME, PHYLUMLIMIT, VERSION, getassemblyreader, getreaderoffile, givename};
 use bio::io::fasta;
 use extended_htslib::bam::ext::BamRecordExtensions;
 use extended_htslib::bam::index::Type;
@@ -73,7 +73,7 @@ lazy_static! {
     reqwest::blocking::Client::builder()
         .connect_timeout(Duration::new(15, 0))
         .timeout(Duration::new(600, 0))
-        .user_agent(format!("IMGT/StatAssembly version {}", VERSION))
+        .user_agent(format!("{} version {}", NAME.as_str(), VERSION))
         .referer(false)
         .tls_version_min(tls::Version::TLS_1_2)
         .https_only(true)
@@ -955,6 +955,7 @@ where
 /// Returns rank, name and id
 pub(crate) fn getspeciesfromncbi<T>(
     client: &reqwest::blocking::Client,
+    email: &Email,
     species: &T,
 ) -> Result<(String, String, usize), Box<dyn Error>>
 where
@@ -970,7 +971,7 @@ where
                 ("db", "taxonomy"),
                 ("term", species),
                 ("tool", NAME.as_str()),
-                ("email", EMAIL),
+                ("email", email.getemail().as_ref()),
                 ("format", "xml"),
             ])
             .send()?;
@@ -1023,7 +1024,7 @@ where
             ("db", "taxonomy"),
             ("id", &format!("{id}")),
             ("tool", NAME.as_str()),
-            ("email", EMAIL),
+            ("email", email.getemail().as_ref()),
             ("format", "xml"),
         ])
         .send()?;

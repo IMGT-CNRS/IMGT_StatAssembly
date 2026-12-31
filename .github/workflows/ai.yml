@@ -1,0 +1,37 @@
+name: AI Community Maintainer
+
+on:
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+  discussion:
+    types: [created]
+  discussion_comment:
+    types: [created]
+
+  # TIME TRIGGERS
+  schedule:
+    - cron: '0 */3 * * *'  # Standard Triage every 3 hours
+    - cron: '0 0 1 * *'    # Monthly Zombie Cleanup (1st day of the month)
+permissions:
+  issues: write
+  contents: read
+  discussions: write
+jobs:
+  ai-maintainer:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Run AI Triage Bot
+        uses: LautaroOrellano/ai-triage@v1
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          ai-api-key: ${{ secrets.AI_API_KEY }}
+          delay-minutes: '5'
+          bot-name: 'helperbot'
+          language: 'en'
+          # Activates auto-close ONLY when triggered by the monthly cron
+          auto-close-stale: ${{ github.event.schedule == '0 0 1 * *' && 'true' || 'false' }}

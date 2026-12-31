@@ -38,7 +38,7 @@ use crate::identification::{locusallposition, sendresult};
 #[cfg(feature = "pdf")]
 use crate::pdf::generatepdf;
 #[cfg(feature = "pileup")]
-use crate::pileup::commandlinepileup;
+use crate::pileup::printpileup;
 //#[cfg(feature = "pileup")]
 //use crate::pileup::printpileup;
 use crate::r#struct::AcceptedStatus::Rejected;
@@ -1359,7 +1359,7 @@ fn main() -> ExitCode {
     let firstinstant = Instant::now();
     let speciesblast = match args.nointernet.as_ref() {
         Some(_) => Species::newunchecked(&args.species),
-        None => match Species::new(&args.species) {
+        None => match Species::new(&args.species, &args.email) {
             Ok(a) => a,
             Err(e) => {
                 eprintln!("Species {} has failed: {e}", args.species);
@@ -1694,7 +1694,7 @@ fn main() -> ExitCode {
     }
     #[cfg(feature = "pileup")]
     if args.pileup
-        && let Err(e) = commandlinepileup(&speciesblast, &args, &locus)
+        && let Err(e) = printpileup(&speciesblast, &args, &locus)
     {
         eprintln!("Error setting pileup: {e}");
     }
@@ -2294,7 +2294,7 @@ where
             let avgscore = newphredscore
                 .iter()
                 .sorted_unstable()
-                .filter(|a| **a > 0u8)
+                .filter(|a| **a > 0u8 && **a != u8::MAX) //u8::MAX is undefined quality
                 .nth(newphredscore.len() / 2);
             //Ponderation based on average quality of a read at a gene position
             (match avgscore {

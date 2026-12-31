@@ -30,19 +30,21 @@ mod tests {
         path::{Path, PathBuf},
         process::{Command, Stdio},
         slice,
+        str::FromStr,
         thread::sleep,
         time::Duration,
     };
 
     use crate::{
-        extractgenelist, filterread_samtools, filtervalidatedallelesrecreate, generategeneinfos,
-        generategeneinfos_with_filter, getorsetparams, getreaderoffile, givename,
+        EMAIL, extractgenelist, filterread_samtools, filtervalidatedallelesrecreate,
+        generategeneinfos, generategeneinfos_with_filter, getorsetparams, getreaderoffile,
+        givename,
         identification::{apply_borne, sendresult, sendresultcompressed},
         locusposparser,
         pileup::checksamtools,
         posread, printvalidatedallelesraw,
         r#struct::{
-            Args, Blastmatch, FakeLocusinfo, Filecrea, Genehit, Genename, GenesList,
+            Args, Blastmatch, Email, FakeLocusinfo, Filecrea, Genehit, Genename, GenesList,
             Haplotype::Primary, HashMapinfo, LocusHaplo, LocusInfos, Name, Position,
             Positionstrand, Species, SpeciesError, Status, Strand,
         },
@@ -519,7 +521,7 @@ mod tests {
     /// Test: validates species lookup against NCBI (human, dog, lamprey, pongo).
     fn checkspecies() {
         sleep(Duration::new(3, 0)); //Sleep for NCBI
-        let human = Species::new("Homo sapiens").unwrap();
+        let human = Species::new("Homo sapiens", &Email::from_str(EMAIL).unwrap()).unwrap();
         assert!(human.ischecked(), "Species could not be validated");
         assert_eq!(human.getid(), Some(9606), "Species taxon is invalid");
         assert!(
@@ -531,7 +533,7 @@ mod tests {
             "Homo sapiens should be valid"
         );
         sleep(Duration::new(3, 0)); //Sleep for NCBI
-        let dog = Species::new("dog").unwrap();
+        let dog = Species::new("dog", &Email::from_str(EMAIL).unwrap()).unwrap();
         assert!(dog.ischecked(), "Species could not be validated");
         assert_eq!(dog.getid(), Some(9615), "Species taxon is invalid");
         assert!(
@@ -543,13 +545,13 @@ mod tests {
             "Dog should be valid"
         );
         sleep(Duration::new(3, 0)); //Sleep for NCBI
-        let lamprey = Species::new("least brook lamprey");
+        let lamprey = Species::new("least brook lamprey", &Email::from_str(EMAIL).unwrap());
         assert!(
             matches!(lamprey, Err(SpeciesError::Blocked)),
             "Lamprey should be blocked"
         );
         sleep(Duration::new(3, 0)); //Sleep for NCBI
-        let pongo = Species::new("pongo");
+        let pongo = Species::new("pongo", &Email::from_str(EMAIL).unwrap());
         let expected = "The term used is not a species or an subspecies.".to_string();
         if !pongo
             .as_ref()
@@ -679,6 +681,7 @@ mod tests {
         use std::cmp::max;
 
         use crate::givename;
+        #[allow(deprecated)]
         use crate::pileup::commandlinepileup;
         let testo = TempDir::new().unwrap();
         let fake_args = vec![
@@ -702,6 +705,7 @@ mod tests {
             .map_err(|f| f.to_string())
             .unwrap();
         let (locus, ..) = locusposparser(&args4, &human).unwrap();
+        #[allow(deprecated)]
         commandlinepileup(&human, &args4, &locus).unwrap();
         let hash = [
             "e643dd87efe1c3a51c7580024491ff69748df45e7cef03e1dd85abbefa5ed399",
